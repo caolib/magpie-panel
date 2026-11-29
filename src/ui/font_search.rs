@@ -32,6 +32,7 @@ pub const KEY_INDEX_ID: usize = 2105;
 pub const WM_SEARCH_FOCUS: u32 = WM_APP + 42;
 const EM_LIMITTEXT: u32 = 0x00C5;
 const EM_SETSEL: u32 = 0x00B1;
+const EM_SETCUEBANNER: u32 = 0x1501;
 
 /// Only opacity restricts typing to digits and a decimal point.
 fn numeric_id(id: usize) -> bool {
@@ -123,6 +124,9 @@ impl SearchBox {
                 Some(LPARAM(1)),
             );
         }
+        if id == ID {
+            set_cue(hwnd, "输入字体名称");
+        }
         Some(field)
     }
 
@@ -155,6 +159,20 @@ pub fn set_text(hwnd: HWND, text: &str) {
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
         let _ = SetWindowTextW(hwnd, PCWSTR(text.as_ptr()));
+    }
+}
+
+/// Placeholder shown while the box is empty. Requires comctl32 v6, which the
+/// build script's manifest pulls in; without it the message is a no-op.
+pub fn set_cue(hwnd: HWND, text: &str) {
+    let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = SendMessageW(
+            hwnd,
+            EM_SETCUEBANNER,
+            Some(WPARAM(1)),
+            Some(LPARAM(text.as_ptr() as isize)),
+        );
     }
 }
 

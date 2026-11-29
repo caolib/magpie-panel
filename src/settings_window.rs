@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::app::{LoginTarget, View};
-use crate::config::{OPACITY_MAX, OPACITY_MIN, WindowLevel, WindowState};
+use crate::config::{AliasKind, OPACITY_MAX, OPACITY_MIN, WindowLevel, WindowState};
 use crate::theme::Fonts;
 use crate::ui::font_search::{self, SearchBox};
 use crate::ui::layout::Rect;
@@ -215,10 +215,11 @@ fn sync_edit_boxes(hwnd: HWND) {
             p.ui.font_query.clone(),
             format!("{}", s.app.config.opacity),
             p.ui.scroll,
+            p.ui.alias_kind,
         ))
     })
     .flatten();
-    let Some((query, opacity_text, scroll)) = state else {
+    let Some((query, opacity_text, scroll, alias_kind)) = state else {
         return;
     };
     let search = layout.edit_box_rect(&Action::FontSearch, scroll);
@@ -252,6 +253,33 @@ fn sync_edit_boxes(hwnd: HWND) {
         alias_logo_slot,
     );
     sync_box(hwnd, alias_bg, "", font_search::ALIAS_BG_ID, alias_bg_slot);
+    // Example values for the mapping form. They follow the active kind, so a
+    // provider rule shows a provider-shaped example instead of a model one.
+    let (from_cue, to_cue) = match alias_kind {
+        AliasKind::Model => ("如 deepseek,ds", "如 ds"),
+        AliasKind::Provider => ("如 Anthropic", "如 A社"),
+        AliasKind::Agent => ("如 Claude Code", "如 CC"),
+    };
+    PanelState::with(|s| {
+        let Some(p) = s.settings.as_ref() else {
+            return;
+        };
+        if let Some(b) = &p.opacity {
+            font_search::set_cue(b.hwnd, &format!("{OPACITY_MIN}–{OPACITY_MAX}"));
+        }
+        if let Some(b) = &p.alias_from {
+            font_search::set_cue(b.hwnd, from_cue);
+        }
+        if let Some(b) = &p.alias_to {
+            font_search::set_cue(b.hwnd, to_cue);
+        }
+        if let Some(b) = &p.alias_logo {
+            font_search::set_cue(b.hwnd, "如 C:\\icons\\ds.png");
+        }
+        if let Some(b) = &p.alias_bg {
+            font_search::set_cue(b.hwnd, "如 #FFFFFF / white / 空");
+        }
+    });
 }
 
 fn search_slot(popup: &mut Popup) -> &mut Option<SearchBox> {

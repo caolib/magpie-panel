@@ -1,9 +1,7 @@
 //! Settings content and geometry, shared by painting, pointer and keyboard input.
 
 use crate::app::{App, ProbeState};
-use crate::config::{
-    AliasKind, DisplayField, HiddenProvider, NameColorTheme, OPACITY_MAX, OPACITY_MIN,
-};
+use crate::config::{AliasKind, DisplayField, HiddenProvider, NameColorTheme};
 use crate::font_catalog::InstalledFont;
 use crate::theme::{self, Fonts, Painter};
 use crate::ui::layout::Rect;
@@ -12,8 +10,8 @@ pub const WIDTH: f32 = 560.0;
 pub const HEIGHT: f32 = 650.0;
 pub const MIN_WIDTH: f32 = 460.0;
 pub const MIN_HEIGHT: f32 = 420.0;
-const TOP: f32 = 112.0;
-const FOOTER: f32 = 70.0;
+const TOP: f32 = 92.0;
+const FOOTER: f32 = 64.0;
 /// Corner radius of the rounded frame around native edit cells.
 const INPUT_RADIUS: f32 = 4.0;
 
@@ -168,7 +166,7 @@ impl Layout {
             (Tab::Appearance, "外观".to_string()),
             (Tab::Fields, "属性显示".to_string()),
             (Tab::Accounts, format!("连接 · {}", app.accounts.len())),
-            (Tab::Providers, "供应商过滤".to_string()),
+            (Tab::Providers, "供应商".to_string()),
             (Tab::Mappings, "名称映射".to_string()),
         ]
         .into_iter()
@@ -177,7 +175,7 @@ impl Layout {
             l.button(
                 Rect {
                     x: 20.0 + i as f32 * (tab_w + 4.0),
-                    y: 66.0,
+                    y: 48.0,
                     w: tab_w,
                     h: 32.0,
                 },
@@ -278,6 +276,17 @@ impl Layout {
         self.label_colored(y, text, heading, None);
     }
 
+    /// A label at an explicit cell, used to caption form fields that share a row.
+    fn label_at(&mut self, rect: Rect, text: impl Into<String>) {
+        self.labels.push(Label {
+            rect,
+            text: text.into(),
+            heading: false,
+            color: None,
+            icon: None,
+        });
+    }
+
     fn label_colored(
         &mut self,
         y: f32,
@@ -300,17 +309,13 @@ impl Layout {
     }
 
     fn appearance(&mut self, app: &App, state: &State) {
-        self.label(
-            0.0,
-            format!("面板透明度 · 当前 {}%", app.config.opacity),
-            true,
-        );
+        self.label(0.0, format!("透明度 · {}%", app.config.opacity), true);
         // This cell is a native edit box; the control below only carries its
         // geometry so painting and Tab order agree.
         self.controls.push(Control {
             rect: Rect {
                 x: 24.0,
-                y: 32.0,
+                y: 30.0,
                 w: 120.0,
                 h: 30.0,
             },
@@ -324,8 +329,8 @@ impl Layout {
         self.button(
             Rect {
                 x: 152.0,
-                y: 32.0,
-                w: 80.0,
+                y: 30.0,
+                w: 72.0,
                 h: 30.0,
             },
             "保存",
@@ -334,20 +339,14 @@ impl Layout {
             false,
             true,
         );
-        self.label(
-            70.0,
-            format!("输入 {OPACITY_MIN}–{OPACITY_MAX} 之间的数值(可含小数),点保存生效"),
-            false,
-        );
-        self.label(106.0, "名称配色", true);
-        self.label(132.0, "仅影响模型名与供应商", false);
+        self.label(72.0, "名称配色", true);
         let gap = 8.0;
         let w = (self.width - 48.0 - gap * 3.0) / 4.0;
         for (index, theme) in NameColorTheme::ALL.into_iter().enumerate() {
             self.button(
                 Rect {
                     x: 24.0 + index as f32 * (w + gap),
-                    y: 162.0,
+                    y: 98.0,
                     w,
                     h: 30.0,
                 },
@@ -358,21 +357,16 @@ impl Layout {
                 true,
             );
         }
-        self.fonts(app, state, 210.0);
+        self.fonts(app, state, 144.0);
     }
 
     fn fields(&mut self, app: &App) {
         let hidden = app.config.hidden_fields.len();
         self.label(0.0, format!("属性显示 · 已隐藏 {hidden} 项"), true);
-        self.label(
-            26.0,
-            "勾选显示对应列，取消勾选隐藏；上移、下移调整列顺序",
-            false,
-        );
         self.button(
             Rect {
                 x: 24.0,
-                y: 62.0,
+                y: 32.0,
                 w: 144.0,
                 h: 30.0,
             },
@@ -385,7 +379,7 @@ impl Layout {
         self.checkbox(
             Rect {
                 x: 184.0,
-                y: 62.0,
+                y: 32.0,
                 w: self.width - 208.0,
                 h: 30.0,
             },
@@ -396,7 +390,7 @@ impl Layout {
         self.checkbox(
             Rect {
                 x: 24.0,
-                y: 98.0,
+                y: 68.0,
                 w: self.width - 208.0,
                 h: 30.0,
             },
@@ -407,7 +401,7 @@ impl Layout {
         self.button(
             Rect {
                 x: self.width - 168.0,
-                y: 98.0,
+                y: 68.0,
                 w: 144.0,
                 h: 30.0,
             },
@@ -420,7 +414,7 @@ impl Layout {
         self.checkbox(
             Rect {
                 x: 24.0,
-                y: 134.0,
+                y: 104.0,
                 w: self.width - 48.0,
                 h: 30.0,
             },
@@ -429,7 +423,7 @@ impl Layout {
             app.config.fable_input_alert,
         );
         let fields = app.config.ordered_fields();
-        let mut y = 180.0;
+        let mut y = 150.0;
         for (index, field) in fields.iter().copied().enumerate() {
             self.checkbox(
                 Rect {
@@ -470,8 +464,7 @@ impl Layout {
     }
 
     fn accounts(&mut self, app: &App) {
-        self.label(0.0, "Magpie 连接", true);
-        self.label(26.0, "多个网关的请求会合并显示", false);
+        self.label(0.0, "连接", true);
         self.button(
             Rect {
                 x: self.width - 120.0,
@@ -485,10 +478,10 @@ impl Layout {
             false,
             true,
         );
-        let mut y = 68.0;
+        let mut y = 48.0;
         if app.accounts.is_empty() {
-            self.label(y, "暂无连接，点击「添加连接」连接 Magpie", false);
-            y += 44.0;
+            self.label(y, "暂无连接", false);
+            y += 40.0;
         }
         for account in &app.accounts {
             self.label(y, &account.name, true);
@@ -569,18 +562,13 @@ impl Layout {
                 true,
                 true,
             );
-            y += 92.0;
+            y += 88.0;
         }
-        self.label(y, "网关密钥", true);
-        self.label(
-            y + 24.0,
-            "密钥由 Windows 加密保存；本机网关不需要密钥",
-            false,
-        );
+        self.label(y + 4.0, "网关密钥", true);
         self.button(
             Rect {
                 x: 24.0,
-                y: y + 56.0,
+                y: y + 40.0,
                 w: 170.0,
                 h: 32.0,
             },
@@ -590,7 +578,7 @@ impl Layout {
             true,
             true,
         );
-        self.content_height = y + 108.0;
+        self.content_height = y + 84.0;
     }
 
     fn fonts(&mut self, app: &App, state: &State, top: f32) {
@@ -606,10 +594,14 @@ impl Layout {
                 app.config.font_family, app.config.cjk_font_family
             ),
         };
-        self.label(top, format!("当前字体 · {current}"), true);
+        self.label(top, format!("字体 · {current}"), true);
         self.label(
-            top + 24.0,
-            "搜索本地字体（Ctrl+F），支持中文和英文名称",
+            top + 26.0,
+            format!(
+                "搜索字体（Ctrl+F） · 匹配 {} / {}",
+                state.font_matches.len(),
+                state.font_names.len()
+            ),
             false,
         );
         self.button(
@@ -625,19 +617,10 @@ impl Layout {
             false,
             true,
         );
-        self.label(
-            top + 84.0,
-            format!(
-                "匹配 {} / {} 款字体 · 点击或按 Enter 应用",
-                state.font_matches.len(),
-                state.font_names.len()
-            ),
-            false,
-        );
         self.button(
             Rect {
                 x: 24.0,
-                y: top + 112.0,
+                y: top + 90.0,
                 w: self.width - 48.0,
                 h: 32.0,
             },
@@ -647,7 +630,7 @@ impl Layout {
             false,
             true,
         );
-        let mut y = top + 154.0;
+        let mut y = top + 132.0;
         for &index in &state.font_matches {
             let font = &state.font_names[index];
             self.button(
@@ -666,7 +649,7 @@ impl Layout {
             y += 38.0;
         }
         if state.font_matches.is_empty() {
-            self.label(y, "没有匹配的本地字体，请换一个名称搜索", false);
+            self.label(y, "没有匹配的字体", false);
             y += 32.0;
         }
         self.content_height = y + 12.0;
@@ -693,15 +676,10 @@ impl Layout {
             ),
             true,
         );
-        self.label(
-            26.0,
-            "选中后隐藏该连接下此供应商的请求；按连接分别记录",
-            false,
-        );
         self.button(
             Rect {
                 x: 24.0,
-                y: 62.0,
+                y: 32.0,
                 w: 144.0,
                 h: 30.0,
             },
@@ -713,9 +691,9 @@ impl Layout {
         );
         let filters = app.provider_filters();
         if filters.is_empty() {
-            self.label(112.0, "暂无可过滤供应商，连接网关并刷新请求后会显示", false);
+            self.label(76.0, "暂无可过滤的供应商", false);
         }
-        let mut y = 108.0;
+        let mut y = 76.0;
         for entry in filters {
             let name = app
                 .config
@@ -744,7 +722,7 @@ impl Layout {
             );
             y += 44.0;
         }
-        self.content_height = (y + 16.0).max(160.0);
+        self.content_height = (y + 16.0).max(140.0);
     }
 
     /// The display-name mapping tab: one form, three name kinds (model,
@@ -761,11 +739,6 @@ impl Layout {
             ),
             true,
         );
-        self.label(
-            26.0,
-            "匹配不区分大小写，逐条全部替换；同一规则可用逗号写多个前缀；简写留空即删除匹配",
-            false,
-        );
         // Kind selector; each button carries its own count so the empty lists
         // are visible without switching.
         let gap = 8.0;
@@ -774,7 +747,7 @@ impl Layout {
             self.button(
                 Rect {
                     x: 24.0 + index as f32 * (w + gap),
-                    y: 56.0,
+                    y: 32.0,
                     w,
                     h: 30.0,
                 },
@@ -786,26 +759,59 @@ impl Layout {
             );
         }
         let kind = state.alias_kind;
-        let hint = match kind {
-            AliasKind::Model => "作用于请求模型、实际模型和声明模型，如 deepseek → ds、flash → f",
-            AliasKind::Provider => "作用于表格与详情里的供应商名，如 Anthropic → A社",
-            AliasKind::Agent => "作用于表格与详情里的发起方（应用）名，如 Claude Code → CC",
-        };
-        self.label(94.0, hint, false);
+        self.label_at(
+            Rect {
+                x: 24.0,
+                y: 68.0,
+                w: 170.0,
+                h: 24.0,
+            },
+            "匹配前缀",
+        );
+        self.label_at(
+            Rect {
+                x: 202.0,
+                y: 68.0,
+                w: 130.0,
+                h: 24.0,
+            },
+            "简写 · 留空删除",
+        );
         // Only model mappings wear icons, so the icon row exists only there.
-        let mut list_y = 168.0;
+        let mut list_y = 132.0;
         if kind == AliasKind::Model {
             // The icon path, a pick button and the background colour. The
             // cells are native edits placed by `sync_edit_boxes`.
             let gap = 8.0;
             let pick_w = 76.0;
-            let bg_w = 110.0;
+            // The path is usually short; a fixed cell keeps it from stretching
+            // across the row and leaves the extra width to the colour field.
+            let logo_w = 210.0;
+            let bg_w = (self.width - 48.0 - pick_w - logo_w - gap * 2.0).max(110.0);
             let logo_x = 24.0;
-            let logo_w = (self.width - 48.0 - pick_w - bg_w - gap * 2.0).max(80.0);
+            let bg_x = logo_x + logo_w + gap + pick_w + gap;
+            self.label_at(
+                Rect {
+                    x: logo_x,
+                    y: 128.0,
+                    w: logo_w,
+                    h: 24.0,
+                },
+                "图标路径（PNG/JPG）",
+            );
+            self.label_at(
+                Rect {
+                    x: bg_x,
+                    y: 128.0,
+                    w: bg_w,
+                    h: 24.0,
+                },
+                "底色 · 留空透明",
+            );
             self.controls.push(Control {
                 rect: Rect {
                     x: logo_x,
-                    y: 158.0,
+                    y: 154.0,
                     w: logo_w,
                     h: 30.0,
                 },
@@ -819,7 +825,7 @@ impl Layout {
             self.button(
                 Rect {
                     x: logo_x + logo_w + gap,
-                    y: 158.0,
+                    y: 154.0,
                     w: pick_w,
                     h: 30.0,
                 },
@@ -831,8 +837,8 @@ impl Layout {
             );
             self.controls.push(Control {
                 rect: Rect {
-                    x: logo_x + logo_w + gap + pick_w + gap,
-                    y: 158.0,
+                    x: bg_x,
+                    y: 154.0,
                     w: bg_w,
                     h: 30.0,
                 },
@@ -843,19 +849,14 @@ impl Layout {
                 body: true,
                 check: false,
             });
-            self.label(
-                192.0,
-                "图标：PNG/JPG 路径；底色如 #FFFFFF，white 为白色，留空或 none 为透明",
-                false,
-            );
-            list_y = 222.0;
+            list_y = 192.0;
         }
         // The two native edit cells; the controls only carry geometry so
         // painting and Tab order agree.
         self.controls.push(Control {
             rect: Rect {
                 x: 24.0,
-                y: 122.0,
+                y: 92.0,
                 w: 170.0,
                 h: 30.0,
             },
@@ -869,7 +870,7 @@ impl Layout {
         self.controls.push(Control {
             rect: Rect {
                 x: 202.0,
-                y: 122.0,
+                y: 92.0,
                 w: 130.0,
                 h: 30.0,
             },
@@ -887,7 +888,7 @@ impl Layout {
         self.button(
             Rect {
                 x: self.width - 114.0,
-                y: 122.0,
+                y: 92.0,
                 w: 90.0,
                 h: 30.0,
             },
@@ -900,14 +901,7 @@ impl Layout {
         let aliases = app.config.aliases(kind);
         let mut y = list_y;
         if aliases.is_empty() {
-            self.label(
-                y,
-                format!(
-                    "暂无{}映射；输入后点「添加」，重复添加会更新简写",
-                    kind.label()
-                ),
-                false,
-            );
+            self.label(y, "暂无映射", false);
             y += 38.0;
         }
         for (index, alias) in aliases.iter().enumerate() {
@@ -1112,17 +1106,12 @@ impl Layout {
             theme::TEXT_DIM,
             theme::ALIGN_FAR,
         );
-        text(
-            Rect {
-                x: 24.0,
-                y: 38.0,
-                w: self.width - 48.0,
-                h: 20.0,
-            },
-            "Magpie · 调整显示、管理连接与请求过滤",
-            false,
-            theme::TEXT_DIM,
-            theme::ALIGN_NEAR,
+        p.fill_rect(
+            0.0,
+            88.0 * scale,
+            self.width * scale,
+            scale,
+            theme::SEPARATOR,
         );
         p.clip(theme::RectF {
             X: 0.0,
@@ -1300,7 +1289,7 @@ impl Layout {
         let hint = match state.pending {
             Some(Action::RemoveAccount(_)) => "确认删除该连接及其本机密钥？此操作无法撤销。",
             Some(Action::ClearKeys) => "确认清除所有连接的网关密钥？远程网关将无法连接。",
-            _ => "设置即时生效并自动保存 · Esc 关闭",
+            _ => "设置即时保存 · Esc 关闭",
         };
         text(
             Rect {

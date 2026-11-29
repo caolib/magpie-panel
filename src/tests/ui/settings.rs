@@ -123,7 +123,7 @@ fn the_fields_tab_lists_all_columns_in_normalized_order_including_hidden_ones() 
             assert!(checkbox.body && checkbox.check);
             assert_eq!(checkbox.selected, app.config.shows(*field));
             assert_eq!(checkbox.rect.x, 24.0);
-            assert_eq!(checkbox.rect.y, 180.0 + index as f32 * 36.0);
+            assert_eq!(checkbox.rect.y, 150.0 + index as f32 * 36.0);
             for offset in [-1, 1] {
                 let button = l
                     .controls
@@ -523,25 +523,22 @@ fn the_appearance_tab_offers_opacity_themes_and_fonts_without_overlapping_inputs
         assert_eq!(body[0].action, Action::OpacityInput);
         assert_eq!(body[1].action, Action::SaveOpacity);
         assert_eq!(body[1].label, "保存");
-        assert_eq!(body[0].rect.y, 32.0);
+        assert_eq!(body[0].rect.y, 30.0);
         assert_eq!(body[1].rect.y, body[0].rect.y);
         for (control, theme) in body[2..6].iter().zip(NameColorTheme::ALL) {
             assert_eq!(control.action, Action::NameColorTheme(theme));
         }
         assert_eq!(body[6].action, Action::FontSearch);
         assert_eq!(body[7].action, Action::FontFamily(String::new()));
-        assert_eq!(l.labels.len(), 8);
-        assert_eq!(l.labels[0].text, "面板透明度 · 当前 73%");
+        assert_eq!(l.labels.len(), 5);
+        assert_eq!(l.labels[0].text, "透明度 · 73%");
         assert_eq!(l.labels[0].rect.y, 0.0);
-        assert_eq!(
-            l.labels[1].text,
-            format!("输入 {OPACITY_MIN}–{OPACITY_MAX} 之间的数值(可含小数),点保存生效")
-        );
-        assert_eq!(l.labels[2].text, "名称配色");
+        assert_eq!(l.labels[1].text, "名称配色");
+        assert!(l.labels[1].heading);
+        assert_eq!(l.labels[2].text, "字体 · 自动选择默认字体");
         assert!(l.labels[2].heading);
-        assert_eq!(l.labels[3].text, "仅影响模型名与供应商");
+        assert_eq!(l.labels[3].text, "搜索字体（Ctrl+F） · 匹配 0 / 0");
         assert!(!l.labels[3].heading);
-        assert_eq!(l.labels[4].text, "当前字体 · 自动选择默认字体");
         for (i, control) in body.iter().enumerate() {
             let r = control.rect;
             assert!(r.x >= 24.0 && r.x + r.w <= width - 24.0);
@@ -557,10 +554,7 @@ fn the_appearance_tab_offers_opacity_themes_and_fonts_without_overlapping_inputs
             }
         }
         assert!(l.edit_box_rect(&Action::OpacityInput, 0.0).is_some());
-        assert_eq!(
-            l.edit_box_rect(&Action::FontSearch, 0.0).is_some(),
-            height == HEIGHT
-        );
+        assert!(l.edit_box_rect(&Action::FontSearch, 0.0).is_some());
         l.focus_action(&mut state, Action::FontSearch);
         let search = l
             .edit_box_rect(&Action::FontSearch, state.scroll)
@@ -794,7 +788,7 @@ fn appearance_keeps_search_current_font_and_font_family_selection() {
     assert!(
         l.labels
             .iter()
-            .any(|label| label.heading && label.text == "当前字体 · Arial · Microsoft YaHei")
+            .any(|label| label.heading && label.text == "字体 · Arial · Microsoft YaHei")
     );
     assert!(l.edit_box_rect(&Action::FontSearch, 0.0).is_some());
     let body: Vec<_> = l
@@ -1043,6 +1037,34 @@ fn the_mappings_tab_switches_kinds_and_lists_that_kinds_entries() {
             .iter()
             .any(|c| c.action == Action::RemoveAlias(AliasKind::Provider, 0))
     );
+}
+
+#[test]
+fn mapping_form_fields_carry_short_captions() {
+    let app = app();
+    let state = State {
+        tab: Tab::Mappings,
+        ..State::default()
+    };
+    let l = Layout::new(&app, &state, WIDTH, HEIGHT);
+    let texts: Vec<_> = l.labels.iter().map(|label| label.text.as_str()).collect();
+    for text in ["匹配前缀", "简写 · 留空删除"] {
+        assert!(texts.contains(&text), "{text} missing");
+    }
+    // Icon captions only exist for model mappings.
+    for text in ["图标路径（PNG/JPG）", "底色 · 留空透明"] {
+        assert!(texts.contains(&text), "{text} missing");
+    }
+    let state = State {
+        tab: Tab::Mappings,
+        alias_kind: AliasKind::Provider,
+        ..State::default()
+    };
+    let l = Layout::new(&app, &state, WIDTH, HEIGHT);
+    let texts: Vec<_> = l.labels.iter().map(|label| label.text.as_str()).collect();
+    for text in ["图标路径（PNG/JPG）", "底色 · 留空透明"] {
+        assert!(!texts.contains(&text), "{text} should be hidden");
+    }
 }
 
 #[test]
