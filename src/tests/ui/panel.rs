@@ -77,34 +77,36 @@ fn one_trimmed_caller_rides_in_the_header() {
 }
 
 #[test]
-fn the_header_has_one_chip_per_filter() {
+fn the_header_has_one_filter_dropdown_button() {
     let m = Metrics::new(800.0, 300.0, 1.0);
     let rows: &[Row] = &[];
     let accounts: &[Account] = &[];
     let v = view(rows, accounts);
-    let y = m.header_h / 2.0;
-    for filter in [
-        crate::model::Filter::All,
-        crate::model::Filter::Completed,
-        crate::model::Filter::Failed,
-        crate::model::Filter::Live,
-        crate::model::Filter::Retried,
-    ] {
-        let rect = chip_rect(m, &v, filter);
-        assert_eq!(hit_filter(m, &v, rect.x + 1.0, y), Some(filter));
-    }
-    assert_eq!(hit_filter(m, &v, m.width - 2.0, y), None);
+    let btn = filter_button(m, &v);
+    assert!(btn.x >= m.pad());
+    assert!(btn.x + btn.w < query_box_rect(m).x);
+    assert!((btn.y - (m.header_h - btn.h) / 2.0).abs() < 0.5);
 }
 
 #[test]
-fn pinned_mode_is_display_only() {
+fn pinned_mode_shifts_the_filter_button_past_the_lock_icon() {
     let m = Metrics::new(800.0, 300.0, 1.0);
     let rows: &[Row] = &[];
     let accounts: &[Account] = &[];
     let mut v = view(rows, accounts);
+    let free = filter_button(m, &v);
     v.pinned = true;
-    let rect = chip_rect(m, &v, crate::model::Filter::Failed);
-    assert_eq!(hit_filter(m, &v, rect.x + 1.0, m.header_h / 2.0), None);
+    let pinned = filter_button(m, &v);
+    assert!(pinned.x > free.x);
+    assert_eq!(pinned.w, free.w);
+}
+
+#[test]
+fn the_filter_summary_names_the_selection() {
+    use crate::model::{FILTER_FAILED, FILTER_LIVE, FILTER_NONE};
+    assert_eq!(filter_summary(FILTER_NONE).0, "全部");
+    assert_eq!(filter_summary(FILTER_FAILED).0, "败");
+    assert_eq!(filter_summary(FILTER_FAILED | FILTER_LIVE).0, "2项");
 }
 
 #[test]
@@ -147,20 +149,6 @@ fn only_rows_with_something_to_explain_are_clickable() {
     assert_eq!(hit_error_row(m, &v, ok.x + 5.0, ok.y + 2.0), None);
     assert_eq!(hit_error_row(m, &v, bad.x + 5.0, bad.y + 2.0), Some(1));
     assert_eq!(rows[1].status, Status::Failed);
-}
-
-#[test]
-fn hidden_filter_chips_do_not_shift_the_others() {
-    // The chip row never reflows: filters are local, so their geometry is
-    // fixed and a click always lands on the chip that is drawn there.
-    let m = Metrics::new(800.0, 300.0, 1.0);
-    let rows: &[Row] = &[];
-    let accounts: &[Account] = &[];
-    let v = view(rows, accounts);
-    let all = chip_rect(m, &v, crate::model::Filter::All);
-    let failed = chip_rect(m, &v, crate::model::Filter::Failed);
-    assert!(failed.x > all.x);
-    assert_eq!(failed.x - all.x, 2.0 * (FILTER_W + FILTER_GAP) * m.scale);
 }
 
 #[test]

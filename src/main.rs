@@ -222,6 +222,9 @@ const MENU_QUIT: usize = 1300;
 /// anything in `config::FONT_SIZE_MIN..=FONT_SIZE_MAX`.
 const MENU_FONT_BASE: usize = 1500;
 const MENU_FONT_MAX: usize = MENU_FONT_BASE + 14;
+/// Filter dropdown items, handled inside `show_filter_menu` rather than
+/// `WM_COMMAND` because the menu is opened with `TPM_RETURNCMD`.
+const MENU_FILTER_BASE: usize = 1600;
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -366,11 +369,11 @@ fn hit_test(m: Metrics, x: f32, y: f32) -> isize {
             // anything; a row with something to explain — a request that failed,
             // or one that only succeeded after a failed attempt — is the
             // exception, since there the reason is one click away. The header
-            // filter chips and the query box are clickable too.
+            // filter dropdown and the query box are clickable too.
             let view = list_view(s);
             panel::settings_button(m).contains(x, y)
                 || panel::query_box_rect(m).contains(x, y)
-                || panel::hit_filter(m, &view, x, y).is_some()
+                || (!view.pinned && panel::filter_button(m, &view).contains(x, y))
                 || panel::hit_error_row(m, &view, x, y).is_some()
         }
     })
@@ -1292,6 +1295,8 @@ enum Action {
     /// State must be written to disk (after a drag or a settings change).
     Save,
     ShowMenu,
+    /// Open the header filter dropdown at a screen point.
+    ShowFilterMenu(POINT),
     ShowSettings(POINT),
     ReturnToSettings,
     /// Save the connection the form describes.
@@ -1367,6 +1372,7 @@ fn run_actions(hwnd: HWND, mut actions: Vec<Action>) {
             },
             Action::Save => save_window_state(hwnd),
             Action::ShowMenu => show_menu(hwnd),
+            Action::ShowFilterMenu(point) => show_filter_menu(hwnd, point),
             Action::ShowSettings(point) => {
                 if State::with(|s| s.settings_login.is_some()).unwrap_or(false) {
                     settings_window::finish_login(hwnd, true);
@@ -2115,6 +2121,21 @@ fn on_left_down(hwnd: HWND, lp: LPARAM, actions: &mut Vec<Action>) {
         return;
     }
 
+    // The header filter button opens a dropdown; pinned mode is display-only.
+    let on_filter = State::with(|s| {
+        if s.app.is_login() || s.app.config.pin_position {
+            return false;
+        }
+        let view = list_view(s);
+        panel::filter_button(m, &view).contains(x, y)
+    })
+    .unwrap_or(false);
+    if on_filter {
+        State::with(|s| s.app.query_editing = false);
+        actions.push(Action::ShowFilterMenu(popup::click_point(hwnd, lp)));
+        return;
+    }
+
     let mut redraw = false;
 
     // A GDI+ session to measure text with, so the caret can be placed at the
@@ -2150,16 +2171,10 @@ fn on_left_down(hwnd: HWND, lp: LPARAM, actions: &mut Vec<Action>) {
         }
 
         // Filter chips take the press; row selection only happens on the list
-        // proper. Pinned mode is display-only: a click must not select a row or
-        // switch filters, only the right-click menu opens anything. Filtering
-        // is local — the fetched rows are already in memory — so no round trip
-        // is needed.
-        if let Some(f) = panel::hit_filter(m, &list_view(s), x, y) {
-            if s.app.click_filter(f) {
-                s.app.scroll = 0.0;
-            }
-            redraw = true;
-        } else if !s.app.config.pin_position
+        // proper. Pinned mode is display-only: a click must not select a row,
+        // only the right-click menu opens anything. Filtering is local — the
+        // fetched rows are already in memory — so no round trip is needed.
+        if !s.app.config.pin_position
             && let Some(index) = panel::hit_row(m, &list_view(s), x, y)
         {
             s.app.selected = Some(index);
@@ -2665,6 +2680,88 @@ fn show_menu(hwnd: HWND) {
                 WPARAM(command.0 as usize),
                 LPARAM(0),
             );
+        }
+    }
+}
+
+/// Label a filter shows in the dropdown menu.
+fn filter_menu_label(filter: model::Filter) -> &'static str {
+    match filter {
+        model::Filter::All => "全部",
+        model::Filter::Completed => "已完成",
+        model::Filter::Failed => "失败",
+        model::Filter::Live => "进行中",
+        model::Filter::Retried => "重试",
+    }
+}
+
+/// Open the header filter dropdown. Status filters toggle, so the menu reopens
+/// after each pick until the user clicks elsewhere or chooses 全部; that keeps
+/// the old multi-select behaviour without spending header space on chips.
+fn show_filter_menu(hwnd: HWND, at: POINT) {
+    let scale = metrics_for(hwnd).scale;
+    // Drop the menu below the button instead of over it.
+    let at = POINT {
+        x: at.x,
+        y: at.y + (22.0 * scale) as i32,
+    };
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        loop {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let mask = State::with(|s| s.app.filter).unwrap_or(model::FILTER_NONE);
+            for (i, filter) in panel::FILTERS.into_iter().enumerate() {
+                let checked = if filter == model::Filter::All {
+                    mask == model::FILTER_NONE
+                } else {
+                    mask & filter.mask() != 0
+                };
+                let mut wide = filter_menu_label(filter)
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect::<Vec<u16>>();
+                let mut flags = MF_STRING;
+                if checked {
+                    flags |= MF_CHECKED;
+                }
+                let _ = AppendMenuW(menu, flags, MENU_FILTER_BASE + i, PCWSTR(wide.as_mut_ptr()));
+            }
+            let command = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NONOTIFY,
+                at.x,
+                at.y,
+                Some(0),
+                hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+            let id = command.0 as usize;
+            if id == 0 {
+                return;
+            }
+            let Some(filter) = panel::FILTERS
+                .get(id.wrapping_sub(MENU_FILTER_BASE))
+                .copied()
+            else {
+                return;
+            };
+            let changed = State::with(|s| {
+                let changed = s.app.click_filter(filter);
+                if changed {
+                    s.app.scroll = 0.0;
+                }
+                changed
+            })
+            .unwrap_or(false);
+            if changed {
+                invalidate(hwnd);
+            }
+            // 全部 clears the mask, so the pick is complete; status toggles
+            // reopen the menu so several can be combined.
+            if filter == model::Filter::All {
+                return;
+            }
         }
     }
 }

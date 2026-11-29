@@ -5,7 +5,7 @@
 //! hit-test geometry shared by painting and input; `ui::table` draws the rows.
 
 use crate::config::{Account, DisplayField, NameColorTheme};
-use crate::model::{self, Filter, FilterMask, Row};
+use crate::model::{Filter, FilterMask, Row};
 use crate::theme::{self, Painter};
 use crate::ui::layout::{Metrics, Rect};
 use crate::ui::table;
@@ -23,21 +23,20 @@ pub(crate) fn account_color(accounts: &[Account], id: &str) -> u32 {
 }
 
 /// Authored at 96 DPI; multiplied by `Metrics::scale` at draw time.
-/// Header filter chips: one character plus padding.
-const FILTER_W: f32 = 24.0;
-const FILTER_H: f32 = 20.0;
-const FILTER_GAP: f32 = 4.0;
-/// The settings button, one chip wide so the header reads as one row.
-const SETTINGS_W: f32 = 24.0;
+/// Header filter button: one compact dropdown replacing the old chip row.
+const FILTER_BTN_W: f32 = 52.0;
+const FILTER_BTN_H: f32 = 20.0;
+/// The settings button, sized for its two-character label.
+const SETTINGS_W: f32 = 36.0;
 const SETTINGS_H: f32 = 20.0;
 /// Header query box, sitting just left of the settings button.
-const QUERY_BOX_W: f32 = 150.0;
+const QUERY_BOX_W: f32 = 92.0;
 const QUERY_BOX_H: f32 = 20.0;
 /// Gap between the caller name and the status text in the header.
 const NAME_GAP: f32 = 8.0;
 
 /// Chip order on the header, left to right.
-const FILTERS: [Filter; 5] = [
+pub(crate) const FILTERS: [Filter; 5] = [
     Filter::All,
     Filter::Completed,
     Filter::Failed,
@@ -235,8 +234,7 @@ fn header_slots(total: f32, status_w: f32, gap: f32) -> (f32, f32) {
 /// Width the header's controls need so nothing overlaps.
 pub fn header_min_width(m: Metrics) -> f32 {
     let s = m.scale;
-    let chips = FILTERS.len() as f32 * FILTER_W + (FILTERS.len() - 1) as f32 * FILTER_GAP;
-    (2.0 + chips + 8.0 + QUERY_BOX_W + 6.0 + SETTINGS_W) * s + m.pad() * 2.0
+    (2.0 + FILTER_BTN_W + 8.0 + QUERY_BOX_W + 6.0 + SETTINGS_W) * s + m.pad() * 2.0
 }
 
 /// One-pixel outline so the panel separates from whatever is behind it.
@@ -307,7 +305,7 @@ fn draw_header(p: &Painter, fonts: &theme::Fonts, m: Metrics, v: &ListView) {
     );
     p.dual_text(
         &fonts.small,
-        "设",
+        "设置",
         settings.x,
         settings.y,
         settings.w,
@@ -339,7 +337,7 @@ fn draw_header(p: &Painter, fonts: &theme::Fonts, m: Metrics, v: &ListView) {
     let inner_w = (box_.w - pad * 2.0).max(0.0);
     let placeholder = v.query_draft.is_empty() && !v.query_editing;
     let visible = if placeholder {
-        "模型 / 供应商 / 账号…"
+        "搜索…"
     } else {
         fitting_tail(p, &fonts.small, v.query_draft, inner_w)
     };
@@ -370,63 +368,50 @@ fn draw_header(p: &Painter, fonts: &theme::Fonts, m: Metrics, v: &ListView) {
     }
 
     // Lock icon when window position is pinned.
-    let sub_x = if v.pinned {
+    if v.pinned {
         let lx = m.pad() + 2.0;
         let ly = y + 4.0 * s;
         let c = theme::TEXT_DIM;
         let bw = 7.0 * s;
         p.round_rect(lx + 1.5 * s, ly, 4.0 * s, 5.0 * s, 2.0 * s, c, false);
         p.round_rect(lx, ly + 3.0 * s, bw, 5.0 * s, 1.5 * s, c, true);
-        m.pad() + 2.0 + bw + 6.0 * s
-    } else {
-        m.pad() + 2.0
-    };
-
-    let chip_y = (m.header_h - FILTER_H * s) / 2.0;
-    let chip_text_h = 14.0 * s;
-    let mut x = sub_x;
-    for f in FILTERS {
-        let selected = if f == Filter::All {
-            v.filter == model::FILTER_NONE
-        } else {
-            v.filter & f.mask() != 0
-        };
-        if selected {
-            p.round_rect(
-                x,
-                chip_y,
-                FILTER_W * s,
-                FILTER_H * s,
-                3.0 * s,
-                theme::CARD_HOVER,
-                true,
-            );
-        }
-        let label = f.label();
-        let tw = p.dual_measure(&fonts.small, label);
-        let color = if selected {
-            match f {
-                Filter::All => theme::WHITE,
-                Filter::Completed => theme::GREEN,
-                Filter::Failed => theme::RED,
-                Filter::Live => theme::BLUE,
-                Filter::Retried => theme::YELLOW,
-            }
-        } else {
-            theme::TEXT_DIM
-        };
-        p.dual_text(
-            &fonts.small,
-            label,
-            x + (FILTER_W * s - tw) / 2.0,
-            chip_y + (FILTER_H * s - chip_text_h) / 2.0,
-            tw,
-            chip_text_h,
-            color,
-            theme::ALIGN_NEAR,
-        );
-        x += FILTER_W * s + FILTER_GAP * s;
     }
+
+    let btn = filter_button(m, v);
+    p.round_rect(btn.x, btn.y, btn.w, btn.h, 3.0 * s, theme::CARD_HOVER, true);
+    let (label, color) = filter_summary(v.filter);
+    let caret_w = 7.0 * s;
+    let text_w = (btn.w - 10.0 * s - caret_w).max(0.0);
+    p.dual_text(
+        &fonts.small,
+        &label,
+        btn.x + 5.0 * s,
+        btn.y + (btn.h - 14.0 * s) / 2.0,
+        text_w,
+        14.0 * s,
+        color,
+        theme::ALIGN_NEAR,
+    );
+    // A small downward caret marks the button as a dropdown.
+    let cx = btn.x + btn.w - 5.0 * s - 3.0 * s;
+    let cy = btn.y + btn.h / 2.0 - 1.0 * s;
+    p.fill_rect(cx, cy, 5.0 * s, 1.0 * s, theme::TEXT_DIM);
+    p.fill_rect(
+        cx + 1.0 * s,
+        cy + 1.0 * s,
+        3.0 * s,
+        1.0 * s,
+        theme::TEXT_DIM,
+    );
+    p.fill_rect(
+        cx + 2.0 * s,
+        cy + 2.0 * s,
+        1.0 * s,
+        1.0 * s,
+        theme::TEXT_DIM,
+    );
+
+    let x = btn.x + btn.w + 8.0 * s;
 
     let sub_right = box_.x - 8.0 * s;
     let free = (sub_right - x).max(0.0);
@@ -493,41 +478,42 @@ pub(crate) fn draw_empty(p: &Painter, fonts: &theme::Fonts, m: Metrics, v: &List
     );
 }
 
-/// The header chip for `f`, laid out exactly as `draw_header` draws them.
-fn chip_rect(m: Metrics, v: &ListView, f: Filter) -> Rect {
+/// The header's filter dropdown button, laid out exactly as `draw_header`
+/// draws it. Pinned mode is display-only but keeps the same geometry.
+pub fn filter_button(m: Metrics, v: &ListView) -> Rect {
     let s = m.scale;
-    let mut x = if v.pinned {
+    let x = if v.pinned {
         m.pad() + 2.0 + 7.0 * s + 6.0 * s
     } else {
         m.pad() + 2.0
     };
-    for g in FILTERS {
-        if g == f {
-            return Rect {
-                x,
-                y: (m.header_h - FILTER_H * s) / 2.0,
-                w: FILTER_W * s,
-                h: FILTER_H * s,
-            };
-        }
-        x += FILTER_W * s + FILTER_GAP * s;
+    Rect {
+        x,
+        y: (m.header_h - FILTER_BTN_H * s) / 2.0,
+        w: FILTER_BTN_W * s,
+        h: FILTER_BTN_H * s,
     }
-    unreachable!("FILTERS covers every Filter variant")
 }
 
-/// Which filter chip a point in viewport space is over. Pinned mode is
-/// display-only: chips are drawn but never clickable.
-pub fn hit_filter(m: Metrics, v: &ListView, x: f32, y: f32) -> Option<Filter> {
-    if v.pinned || y < 0.0 || y > m.header_h {
-        return None;
-    }
-    for f in FILTERS {
-        let r = chip_rect(m, v, f);
-        if x >= r.x && x <= r.x + r.w {
-            return Some(f);
-        }
-    }
-    None
+/// The button label and colour for a filter mask: 全部, one status, or a count.
+fn filter_summary(mask: FilterMask) -> (String, u32) {
+    let mut active = FILTERS.iter().filter(|f| mask & f.mask() != 0);
+    let (Some(first), None) = (active.next(), active.next()) else {
+        let count = FILTERS.iter().filter(|f| mask & f.mask() != 0).count();
+        return if count == 0 {
+            ("全部".into(), theme::WHITE)
+        } else {
+            (format!("{count}项"), theme::TEXT)
+        };
+    };
+    let color = match first {
+        Filter::All => theme::WHITE,
+        Filter::Completed => theme::GREEN,
+        Filter::Failed => theme::RED,
+        Filter::Live => theme::BLUE,
+        Filter::Retried => theme::YELLOW,
+    };
+    (first.label().into(), color)
 }
 
 /// Hit-test a point in viewport space.
