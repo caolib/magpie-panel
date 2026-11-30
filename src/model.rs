@@ -650,6 +650,10 @@ pub struct Row {
     pub route_id: Option<i64>,
     pub rid: Option<String>,
     pub session: Option<String>,
+    /// Display-only: this row's model+effort+provider group also carries
+    /// another session, so the table colours the model name per session.
+    /// Assigned by `app::rebuild`; never a wire field.
+    pub session_shared: bool,
     /// Input tokens, excluding cache reads and writes.
     pub prompt_tokens: i64,
     /// A Fable request whose uncached input is above `FABLE_INPUT_ALERT`.
@@ -797,6 +801,7 @@ impl Row {
             route_id: record.route_id,
             rid: non_empty(record.rid.as_deref()),
             session: non_empty(record.session.as_deref()),
+            session_shared: false,
             prompt_tokens,
             fable_input_high,
             cached_tokens: record.cache_read.unwrap_or(0).max(0),
@@ -856,6 +861,7 @@ impl Row {
             route_id: active.route,
             rid: None,
             session: non_empty(active.session.as_deref()),
+            session_shared: false,
             prompt_tokens: 0,
             fable_input_high: false,
             cached_tokens: 0,

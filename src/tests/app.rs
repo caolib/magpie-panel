@@ -352,6 +352,86 @@ fn grouping_never_moves_or_groups_live_rows_with_either_live_first_setting() {
 }
 
 #[test]
+fn auto_group_splits_identical_models_by_session() {
+    let mut app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:06Z","model":"m","provider":"p","session":"s2"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:05Z","model":"m","provider":"p","session":"s2"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","model":"m","provider":"p","session":"s1"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:03Z","model":"m","provider":"p","session":"s1"}"#,
+            "a1",
+        ),
+    ]);
+    app.config.auto_group = true;
+    // Nothing is marked while grouping is off.
+    assert!(app.rows.iter().all(|row| !row.session_shared));
+    app.rebuild();
+    assert_eq!(
+        app.rows
+            .iter()
+            .map(|row| row.session.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["s2", "s2", "s1", "s1"]
+    );
+    assert!(app.rows.iter().all(|row| row.session_shared));
+}
+
+#[test]
+fn session_shared_marks_only_models_used_by_multiple_sessions() {
+    let mut app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:05Z","model":"m","session":"s1"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","model":"m","session":"s2"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:03Z","model":"n","session":"s1"}"#,
+            "a1",
+        ),
+    ]);
+    app.config.auto_group = true;
+    app.rebuild();
+    // `m` is shared by both sessions; `n` has one session and keeps its colour.
+    assert_eq!(
+        app.rows
+            .iter()
+            .map(|row| (row.session.as_deref().unwrap(), row.session_shared))
+            .collect::<Vec<_>>(),
+        [("s1", true), ("s2", true), ("s1", false)]
+    );
+}
+
+#[test]
+fn a_single_session_is_never_marked_shared() {
+    let mut app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:02Z","model":"m","session":"s1"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:01Z","model":"m","session":"s1"}"#,
+            "a1",
+        ),
+        row(r#"{"t":"2026-10-20T09:00:00Z","model":"m"}"#, "a1"),
+    ]);
+    app.config.auto_group = true;
+    app.rebuild();
+    assert!(app.rows.iter().all(|row| !row.session_shared));
+}
+
+#[test]
 fn grouping_uses_display_model_effort_and_provider_across_connections() {
     let mut app = app_with(vec![
         row(
@@ -567,7 +647,11 @@ fn auto_group_permutations_keep_stable_order_and_live_slots() {
             let mut expected = Vec::new();
             let mut keys = Vec::new();
             for row in original.iter().filter(|r| !r.live) {
-                let key = (row.model_key(), row.provider.as_deref());
+                let key = (
+                    row.model_key(),
+                    row.provider.as_deref(),
+                    row.session.as_deref(),
+                );
                 if !keys.contains(&key) {
                     keys.push(key);
                 }
@@ -576,7 +660,11 @@ fn auto_group_permutations_keep_stable_order_and_live_slots() {
                 expected.extend(
                     original
                         .iter()
-                        .filter(|r| !r.live && (r.model_key(), r.provider.as_deref()) == key)
+                        .filter(|r| {
+                            !r.live
+                                && (r.model_key(), r.provider.as_deref(), r.session.as_deref())
+                                    == key
+                        })
                         .map(|r| r.id.clone()),
                 );
             }

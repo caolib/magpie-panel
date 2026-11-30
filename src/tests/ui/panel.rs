@@ -161,7 +161,10 @@ fn name_colours_follow_first_encounter_from_the_bottom() {
     ];
     assert_eq!(
         model_palette(&rows, NameColorTheme::Classic),
-        vec![(("A", None), theme::CYAN), (("B", None), theme::ORANGE)]
+        vec![
+            (("A", None, None), theme::CYAN),
+            (("B", None, None), theme::ORANGE)
+        ]
     );
     assert_eq!(
         provider_palette(&rows, NameColorTheme::Classic),
@@ -183,14 +186,14 @@ fn new_top_rows_do_not_recolour_names_still_present_below() {
         rows.insert(0, row(json, "a2"));
         let models = model_palette(&rows, NameColorTheme::Classic);
         let providers = provider_palette(&rows, NameColorTheme::Classic);
-        assert_eq!(models[0], (("A", None), theme::CYAN));
-        assert_eq!(models[1], (("B", None), theme::ORANGE));
+        assert_eq!(models[0], (("A", None, None), theme::CYAN));
+        assert_eq!(models[1], (("B", None, None), theme::ORANGE));
         assert_eq!(providers[0], ("X", theme::CYAN));
         assert_eq!(providers[1], ("Y", theme::ORANGE));
     }
     assert_eq!(
         model_palette(&rows, NameColorTheme::Classic)[2],
-        (("C", None), NAME_PALETTE[2])
+        (("C", None, None), NAME_PALETTE[2])
     );
     assert_eq!(
         provider_palette(&rows, NameColorTheme::Classic)[2],
@@ -208,7 +211,7 @@ fn empty_rows_and_missing_providers_do_not_take_palette_slots() {
     ];
     assert_eq!(
         model_palette(&rows, NameColorTheme::Classic),
-        vec![(("A", None), theme::CYAN)]
+        vec![(("A", None, None), theme::CYAN)]
     );
     assert_eq!(
         provider_palette(&rows, NameColorTheme::Classic),
@@ -231,7 +234,10 @@ fn every_name_theme_uses_its_palette_in_bottom_up_order() {
         assert_eq!(name_palette(theme), palette);
         assert_eq!(
             model_palette(&rows, theme),
-            vec![(("A", None), palette[0]), (("B", None), palette[1])]
+            vec![
+                (("A", None, None), palette[0]),
+                (("B", None, None), palette[1])
+            ]
         );
         assert_eq!(
             provider_palette(&rows, theme),
@@ -252,9 +258,9 @@ fn model_colours_distinguish_efforts_only() {
     assert_eq!(
         model_palette(&rows, NameColorTheme::Classic),
         vec![
-            (("A", None), NAME_PALETTE[0]),
-            (("A", Some("low")), NAME_PALETTE[1]),
-            (("A", Some("high")), NAME_PALETTE[2]),
+            (("A", None, None), NAME_PALETTE[0]),
+            (("A", Some("low"), None), NAME_PALETTE[1]),
+            (("A", Some("high"), None), NAME_PALETTE[2]),
         ]
     );
     assert_eq!(rows[1].display_model(), rows[2].display_model());
@@ -274,8 +280,8 @@ fn live_and_finished_models_share_effort_colour_identity() {
     assert_eq!(
         model_palette(&rows, NameColorTheme::Classic),
         vec![
-            (("A", Some("low")), NAME_PALETTE[0]),
-            (("A", Some("high")), NAME_PALETTE[1]),
+            (("A", Some("low"), None), NAME_PALETTE[0]),
+            (("A", Some("high"), None), NAME_PALETTE[1]),
         ]
     );
 }

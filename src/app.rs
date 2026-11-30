@@ -257,6 +257,7 @@ impl App {
         rows.truncate(self.config.row_limit.max(1) as usize);
         if self.config.auto_group {
             auto_group_rows(&mut rows);
+            mark_shared_sessions(&mut rows);
         }
         self.rows = rows;
         if self.selected.is_some_and(|sel| sel >= self.rows.len()) {
@@ -340,7 +341,13 @@ fn auto_group_rows(rows: &mut [Row]) {
             .map(|(source, &slot)| {
                 let next = groups.len();
                 let row = &rows[slot];
-                let key = (row.model_key(), row.provider.as_deref());
+                // The session only splits a group that would otherwise mix
+                // several conversations on the same model and provider.
+                let key = (
+                    row.model_key(),
+                    row.provider.as_deref(),
+                    row.session.as_deref(),
+                );
                 let rank = *groups.entry(key).or_insert(next);
                 (source, rank)
             })
@@ -359,6 +366,35 @@ fn auto_group_rows(rows: &mut [Row]) {
             rows.swap(slots[source], slots[destination]);
             destinations.swap(source, destination);
         }
+    }
+}
+
+/// Flag rows whose model+effort+provider group also carries another session.
+/// The table colours the model name per session for those rows, keeping
+/// identical models from different conversations apart. Live rows are
+/// considered too: a request in flight can need the same distinction.
+fn mark_shared_sessions(rows: &mut [Row]) {
+    let mut sessions: std::collections::HashMap<
+        (&str, Option<&str>),
+        std::collections::HashSet<&str>,
+    > = std::collections::HashMap::new();
+    for row in rows.iter() {
+        if let Some(session) = row.session.as_deref() {
+            sessions.entry(row.model_key()).or_default().insert(session);
+        }
+    }
+    // Resolve every flag before mutating, so the map may borrow from `rows`.
+    let flags: Vec<bool> = rows
+        .iter()
+        .map(|row| {
+            row.session.is_some()
+                && sessions
+                    .get(&row.model_key())
+                    .is_some_and(|sessions| sessions.len() > 1)
+        })
+        .collect();
+    for (row, flag) in rows.iter_mut().zip(flags) {
+        row.session_shared = flag;
     }
 }
 

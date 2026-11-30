@@ -121,11 +121,18 @@ pub(crate) fn provider_palette(rows: &[Row], theme: NameColorTheme) -> Vec<(&str
     map
 }
 
-pub(crate) type ModelColorKey<'a> = (&'a str, Option<&'a str>);
+pub(crate) type ModelColorKey<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
-/// Effort is part of the model's identity; routing brackets are not.
+/// Effort is part of the model's identity; routing brackets are not. When two
+/// sessions share a model and provider, the session joins the key so the
+/// model cell can wear a different colour per conversation.
 pub(crate) fn model_color_key(row: &Row) -> ModelColorKey<'_> {
-    row.model_key()
+    let (model, effort) = row.model_key();
+    let session = row
+        .session_shared
+        .then_some(row.session.as_deref())
+        .flatten();
+    (model, effort, session)
 }
 
 /// Map model/effort pairs to colours, scanning displayed rows bottom-up.

@@ -672,6 +672,43 @@ fn a_mapped_icon_reserves_room_before_the_model_name() {
 }
 
 #[test]
+fn shared_sessions_colour_the_same_model_differently() {
+    let mut rows = vec![
+        row(r#"{"model":"m","session":"s1"}"#),
+        row(r#"{"model":"m","session":"s2"}"#),
+    ];
+    for row in &mut rows {
+        row.session_shared = true;
+    }
+    let v = view(&rows, &[]);
+    let providers = panel::provider_palette(&rows, v.name_color_theme);
+    let models = panel::model_palette(&rows, v.name_color_theme);
+    let model = Column::Field(DisplayField::Model);
+    let colours: Vec<_> = rows
+        .iter()
+        .map(|row| model.color(row, &v, &providers, &models))
+        .collect();
+    assert_ne!(colours[0], colours[1]);
+
+    // Without the shared flag the session leaves the colour key alone.
+    let plain: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
+            row.session_shared = false;
+            row
+        })
+        .collect();
+    let v = view(&plain, &[]);
+    let providers = panel::provider_palette(&plain, v.name_color_theme);
+    let models = panel::model_palette(&plain, v.name_color_theme);
+    assert_eq!(
+        model.color(&plain[0], &v, &providers, &models),
+        model.color(&plain[1], &v, &providers, &models)
+    );
+}
+
+#[test]
 fn columns_are_as_wide_as_their_widest_cell() {
     let rows = vec![
         row(r#"{"model":"short"}"#),
