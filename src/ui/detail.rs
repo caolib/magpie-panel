@@ -266,6 +266,14 @@ impl Doc {
                 Arc::make_mut(&mut multi_account_providers).insert(provider.to_string());
             }
         }
+        // Only providers the user opted in may show an account id here too.
+        let multi_account_providers: Arc<HashSet<String>> = Arc::new(
+            multi_account_providers
+                .iter()
+                .filter(|provider| config.shows_provider_account(provider.as_str()))
+                .cloned()
+                .collect(),
+        );
         let mut rows: Vec<_> = detail
             .attempts
             .iter()

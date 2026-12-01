@@ -224,6 +224,15 @@ impl App {
                     display.provider =
                         Some(model::apply_aliases(name, &self.config.provider_aliases));
                 }
+                // Only providers the user opted in may show an account id.
+                display.multi_account_providers = std::sync::Arc::new(
+                    display
+                        .multi_account_providers
+                        .iter()
+                        .filter(|provider| self.config.shows_provider_account(provider.as_str()))
+                        .cloned()
+                        .collect(),
+                );
                 display
             })
             .collect();

@@ -52,6 +52,8 @@ pub enum Action {
     ClearKeys,
     /// Hide or show one (connection, provider) pair.
     Provider(HiddenProvider),
+    /// Opt one provider in or out of showing its account id in the table.
+    ProviderAccount(String),
     ClearProviders,
     /// Switch which display name the mapping form edits.
     AliasKind(AliasKind),
@@ -671,8 +673,9 @@ impl Layout {
         self.label(
             0.0,
             format!(
-                "供应商过滤 · 已隐藏 {} 项",
-                app.config.hidden_providers.len()
+                "供应商过滤 · 已隐藏 {} 项 · 账号显示 {} 项",
+                app.config.hidden_providers.len(),
+                app.config.account_providers.len()
             ),
             true,
         );
@@ -693,6 +696,9 @@ impl Layout {
         if filters.is_empty() {
             self.label(76.0, "暂无可过滤的供应商", false);
         }
+        let avail = self.width - 48.0;
+        let account_w = 132.0;
+        let filter_w = avail - account_w - 8.0;
         let mut y = 76.0;
         for entry in filters {
             let name = app
@@ -703,11 +709,13 @@ impl Layout {
             let hidden = app
                 .config
                 .hides_provider(&entry.account_id, &entry.provider);
+            let account_on = app.config.shows_provider_account(&entry.provider);
+            let account_key = entry.provider.clone();
             self.button(
                 Rect {
                     x: 24.0,
                     y,
-                    w: self.width - 48.0,
+                    w: filter_w,
                     h: 36.0,
                 },
                 format!(
@@ -717,6 +725,23 @@ impl Layout {
                 ),
                 Action::Provider(entry),
                 hidden,
+                false,
+                true,
+            );
+            self.button(
+                Rect {
+                    x: 24.0 + filter_w + 8.0,
+                    y,
+                    w: account_w,
+                    h: 36.0,
+                },
+                if account_on {
+                    "账号：显示".to_string()
+                } else {
+                    "账号：隐藏".to_string()
+                },
+                Action::ProviderAccount(account_key),
+                account_on,
                 false,
                 true,
             );

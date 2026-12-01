@@ -1060,6 +1060,14 @@ fn dispatch(hwnd: HWND, action: Action) {
                 s.app.save();
             });
         }
+        Action::ProviderAccount(provider) => {
+            PanelState::with(|s| {
+                s.app.config.toggle_account_provider(&provider);
+                s.app.scroll = 0.0;
+                s.app.rebuild();
+                s.app.save();
+            });
+        }
         Action::AliasKind(kind) => {
             PanelState::with(|s| {
                 if let Some(p) = s.settings.as_mut() {

@@ -105,6 +105,7 @@ fn trace_and_history_show_each_attempts_account_without_aliasing_it() {
             logo: String::new(),
             logo_bg: String::new(),
         }],
+        account_providers: vec!["Provider".into()],
         ..Default::default()
     };
     let mut detail = ExecutionDetail::from_route(&route, &raw);
@@ -146,6 +147,7 @@ fn loading_details_preserve_connection_visibility_and_key_fallback() {
             logo: String::new(),
             logo_bg: String::new(),
         }],
+        account_providers: vec!["multi".into(), "Provider".into()],
         ..Default::default()
     };
     for (json, expected) in [
@@ -183,7 +185,10 @@ fn trace_uses_selected_connections_multi_account_set_for_each_supplier() {
     let doc = Doc::with_detail(
         &raw,
         &ExecutionDetail::from_route(&route, &raw),
-        &Config::default(),
+        &Config {
+            account_providers: vec!["multi".into()],
+            ..Default::default()
+        },
     );
     assert_eq!(doc.rows.len(), 2);
     assert_eq!(doc.rows[0].provider, "Provider");
@@ -222,6 +227,7 @@ fn trace_and_history_only_expand_suppliers_with_distinct_accounts() {
             logo: String::new(),
             logo_bg: String::new(),
         }],
+        account_providers: vec!["p".into()],
         ..Default::default()
     };
     let mut history = ExecutionDetail::loading();
@@ -281,7 +287,14 @@ fn selected_row_and_historical_retry_jointly_reveal_both_accounts() {
     detail.attempts.push(Attempt::from_record(&serde_json::from_str(
         r#"{"provider":"p","providerName":"Provider","providerAccount":"earlier","model":"m","status":429}"#,
     ).unwrap()));
-    let doc = Doc::with_detail(&raw, &detail, &Config::default());
+    let doc = Doc::with_detail(
+        &raw,
+        &detail,
+        &Config {
+            account_providers: vec!["p".into()],
+            ..Default::default()
+        },
+    );
     assert_eq!(doc.rows.len(), 2);
     assert_eq!(doc.rows[0].provider, "Provider-earlier");
     assert_eq!(doc.rows[1].provider, "Provider-selected");
@@ -302,7 +315,14 @@ fn trace_cannot_hide_a_selected_account_when_another_or_no_account_is_recorded()
             status_code: Some(200),
             ..Default::default()
         });
-        let doc = Doc::with_detail(&raw, &detail, &Config::default());
+        let doc = Doc::with_detail(
+            &raw,
+            &detail,
+            &Config {
+                account_providers: vec!["P".into()],
+                ..Default::default()
+            },
+        );
         assert_eq!(doc.rows.len(), 2);
         assert_eq!(doc.rows[1].provider, "P-selected");
     }

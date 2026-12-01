@@ -55,6 +55,38 @@ fn a_snapshot_replaces_the_list_newest_first() {
 }
 
 #[test]
+fn account_ids_show_only_for_opted_in_multi_account_providers() {
+    let mut rows = vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:00Z","provider":"deepseek","providerAccount":"acct-1"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:01Z","provider":"deepseek","providerAccount":"acct-2"}"#,
+            "a1",
+        ),
+    ];
+    let multi = std::sync::Arc::new(std::collections::HashSet::from(["deepseek".to_string()]));
+    for row in &mut rows {
+        row.multi_account_providers = multi.clone();
+    }
+    let mut app = app_with(rows);
+    // Opted out by default: even a multi-account supplier hides the id.
+    assert!(
+        app.rows
+            .iter()
+            .all(|r| r.provider_label().as_deref() == Some("deepseek"))
+    );
+    app.config.account_providers = vec!["deepseek".into()];
+    app.rebuild();
+    assert!(app.rows.iter().all(|r| {
+        r.provider_label()
+            .as_deref()
+            .is_some_and(|label| label.starts_with("deepseek-acct"))
+    }));
+}
+
+#[test]
 fn the_row_limit_caps_what_is_shown() {
     let mut app = app_with(
         (0..5)

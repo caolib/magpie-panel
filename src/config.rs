@@ -54,6 +54,9 @@ pub struct Config {
     pub accounts: Vec<Account>,
     /// (connection, provider) pairs whose requests are hidden from the list.
     pub hidden_providers: Vec<HiddenProvider>,
+    /// Providers whose account id may show in the table. Empty hides every
+    /// account; a listed provider still needs multiple accounts to qualify.
+    pub account_providers: Vec<String>,
     /// Model-name abbreviations applied before display.
     pub model_aliases: Vec<NameAlias>,
     /// Supplier-name abbreviations applied before display.
@@ -173,6 +176,7 @@ impl Default for Config {
             logical_window: true,
             accounts: Vec::new(),
             hidden_providers: Vec::new(),
+            account_providers: Vec::new(),
             model_aliases: Vec::new(),
             provider_aliases: Vec::new(),
             agent_aliases: Vec::new(),
@@ -646,6 +650,28 @@ impl Config {
         self.hidden_providers
             .iter()
             .any(|h| h.account_id == account_id && h.provider == provider)
+    }
+
+    /// Whether one provider is opted in to showing its account id. Matching is
+    /// case-insensitive so a config entry survives wire casing changes.
+    pub fn shows_provider_account(&self, provider: &str) -> bool {
+        self.account_providers
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(provider))
+    }
+
+    /// Opt a provider in or out of showing its account id.
+    pub fn toggle_account_provider(&mut self, provider: &str) {
+        match self
+            .account_providers
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(provider))
+        {
+            Some(index) => {
+                self.account_providers.remove(index);
+            }
+            None => self.account_providers.push(provider.to_string()),
+        }
     }
 
     /// Hide a provider, or show it again if it was already hidden.
