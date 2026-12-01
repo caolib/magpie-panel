@@ -624,9 +624,16 @@ pub struct Row {
     pub served_model: Option<String>,
     /// Magpie's raw call kind; `"compact"` marks a context-compaction request.
     pub kind: Option<String>,
+    /// The reply was streamed. Magpie records `ttft_ms` only for streamed
+    /// replies, so its presence is the only stream marker on a usage row.
+    pub stream: bool,
     /// Icon the model cell wears, from the model mappings. Captured before
     /// display aliases rewrite the name.
     pub logo: Option<Arc<crate::config::ModelLogo>>,
+    /// Icon the provider cell wears, from the provider mappings.
+    pub provider_logo: Option<Arc<crate::config::ModelLogo>>,
+    /// Icon the agent cell wears, from the caller mappings.
+    pub agent_logo: Option<Arc<crate::config::ModelLogo>>,
     /// The provider's display name, falling back to its id.
     pub provider: Option<String>,
     /// The raw provider id, used for filtering.
@@ -695,8 +702,16 @@ impl Row {
     /// never applied twice, and updates can reapply the current configuration.
     pub fn for_display(&self, config: &crate::config::Config) -> Self {
         let mut row = self.clone();
-        // Resolved against the raw name, before any mapping rewrites it.
-        row.logo = config.model_logo(&row.model);
+        // Resolved against the raw names, before any mapping rewrites them.
+        row.logo = config.alias_logo(crate::config::AliasKind::Model, &row.model);
+        row.provider_logo = row
+            .provider
+            .as_deref()
+            .and_then(|p| config.alias_logo(crate::config::AliasKind::Provider, p));
+        row.agent_logo = row
+            .agent
+            .as_deref()
+            .and_then(|a| config.alias_logo(crate::config::AliasKind::Agent, a));
         row.fable_input_high &= config.fable_input_alert;
         if !config.model_aliases.is_empty() {
             row.requested_model = display_model_name(&row.requested_model, &config.model_aliases);
@@ -783,7 +798,10 @@ impl Row {
             model,
             served_model: non_empty(record.served.as_deref()),
             kind: non_empty(record.kind.as_deref()),
+            stream: record.ttft_ms.is_some_and(|ms| ms > 0),
             logo: None,
+            provider_logo: None,
+            agent_logo: None,
             provider: non_empty(record.provider_name.as_deref())
                 .or_else(|| non_empty(record.provider.as_deref())),
             provider_id: non_empty(record.provider.as_deref()),
@@ -842,10 +860,13 @@ impl Row {
             error_type: non_empty(active.trace_fail.as_deref()),
             agent_id: non_empty(active.agent.as_deref()),
             logo: None,
+            provider_logo: None,
+            agent_logo: None,
             requested_model: model.clone(),
             model,
             served_model: None,
             kind: non_empty(active.trace_kind.as_deref()),
+            stream: false,
             raw_provider: provider.clone(),
             provider,
             provider_id,

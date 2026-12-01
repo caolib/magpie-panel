@@ -185,25 +185,37 @@ impl ListView<'_> {
         !self.hidden_fields.contains(&field)
     }
 
-    /// The caller every displayed row names, when the agent column can step
-    /// aside and the header can carry the name instead. One row without a
-    /// caller (a live request, an old record) keeps the column: a partly empty
-    /// list must not read as "only this caller".
-    pub fn single_agent(&self) -> Option<&str> {
+    /// The caller a row names for the "one caller" check: the displayed name
+    /// when it still has text, otherwise the raw id. An abbreviation that
+    /// deletes the text (a row that shows only an icon) still counts as a caller.
+    fn agent_key(row: &Row) -> Option<&str> {
+        row.agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|agent| !agent.is_empty())
+            .or_else(|| {
+                row.agent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|agent| !agent.is_empty())
+            })
+    }
+
+    /// The representative row when every displayed row names the same caller
+    /// and the agent column can step aside. One row without a caller (a live
+    /// request, an old record) keeps the column: a partly empty list must not
+    /// read as "only this caller".
+    pub fn single_agent_row(&self) -> Option<&Row> {
         if !self.shows(DisplayField::Agent) {
             return None;
         }
-        let mut found: Option<&str> = None;
+        let mut found: Option<&Row> = None;
         for row in self.rows {
-            let agent = row
-                .agent
-                .as_deref()
-                .map(str::trim)
-                .filter(|agent| !agent.is_empty())?;
+            let key = Self::agent_key(row)?;
             match found {
-                Some(name) if name != agent => return None,
+                Some(first) if Self::agent_key(first) != Some(key) => return None,
                 Some(_) => {}
-                None => found = Some(agent),
+                None => found = Some(row),
             }
         }
         found
@@ -220,7 +232,7 @@ pub fn draw(
     logos: &crate::ui::logo::LogoCache,
 ) -> Option<f32> {
     p.fill_rect(0.0, 0.0, m.width, m.height, theme::BG);
-    draw_header(p, fonts, m, v);
+    draw_header(p, fonts, m, v, logos);
     let wanted = table::draw(p, fonts, m, v, logos).map(|w| w.max(header_min_width(m)));
     draw_edge(p, m);
     wanted
@@ -291,7 +303,13 @@ pub fn query_box_rect(m: Metrics) -> Rect {
     }
 }
 
-fn draw_header(p: &Painter, fonts: &theme::Fonts, m: Metrics, v: &ListView) {
+fn draw_header(
+    p: &Painter,
+    fonts: &theme::Fonts,
+    m: Metrics,
+    v: &ListView,
+    logos: &crate::ui::logo::LogoCache,
+) {
     let s = m.scale;
     let y = 6.0 * s;
 
@@ -435,19 +453,58 @@ fn draw_header(p: &Painter, fonts: &theme::Fonts, m: Metrics, v: &ListView) {
     let (name_w, status_w) = header_slots(free, status_w, NAME_GAP * s);
     let mut next = x;
     if name_w > 0.0
-        && let Some(agent) = v.single_agent()
+        && let Some(agent_row) = v.single_agent_row()
     {
-        let shown = table::ellipsize(agent, name_w, |text| p.dual_measure(&fonts.small, text));
-        p.dual_text(
-            &fonts.small,
-            &shown,
-            x,
-            y,
-            name_w,
-            18.0 * s,
-            theme::TEXT_FAINT,
-            theme::ALIGN_NEAR,
-        );
+        let mut tx = x;
+        let mut tw = name_w;
+        // A caller that wears an icon keeps it here, even when its name was
+        // shortened to nothing and only the mark remains.
+        if let Some(logo) = agent_row.agent_logo.as_ref() {
+            let side = (theme::ICON_SIZE * s).round();
+            let top = (y + (18.0 * s - side) / 2.0).round();
+            if let Some(fill) = logo.bg {
+                p.round_rect(
+                    tx.round(),
+                    top,
+                    side,
+                    side,
+                    (theme::ICON_RADIUS * s).round(),
+                    fill,
+                    true,
+                );
+            }
+            if let Some(image) = logos.get(&logo.source) {
+                let inset = if logo.bg.is_some() {
+                    (theme::ICON_INSET * s).round()
+                } else {
+                    0.0
+                };
+                p.draw_image_fit(
+                    image,
+                    tx.round() + inset,
+                    top + inset,
+                    side - inset * 2.0,
+                    side - inset * 2.0,
+                );
+            }
+            let adv = (theme::ICON_SIZE + theme::ICON_GAP) * s;
+            tx += adv;
+            tw = (tw - adv).max(0.0);
+        }
+        if tw > 0.0 {
+            let label = agent_row.agent.as_deref().unwrap_or("");
+            let shown = table::ellipsize(label, tw, |text| p.dual_measure(&fonts.small, text));
+            p.dual_text(
+                &fonts.small,
+                &shown,
+                tx,
+                y,
+                tw,
+                18.0 * s,
+                theme::TEXT_FAINT,
+                theme::ALIGN_NEAR,
+            );
+        }
         next = x + name_w + NAME_GAP * s;
     }
     if status_w > 0.0 {

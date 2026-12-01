@@ -222,6 +222,7 @@ fn legacy_window_flags_keep_their_existing_meaning() {
 #[test]
 fn initial_columns_show_exactly_the_requested_fields() {
     let expected = vec![
+        DisplayField::Stream,
         DisplayField::Model,
         DisplayField::Agent,
         DisplayField::Provider,
@@ -351,16 +352,65 @@ fn a_config_round_trips_through_json() {
 #[test]
 fn a_mapping_can_carry_an_icon_and_its_background() {
     let mut config = Config::default();
-    config.upsert_model_alias("gpt-", "", r"C:\icons\mark.png", "#123456");
-    let logo = config.model_logo("gpt-5.1").expect("mapping icon");
+    config.upsert_alias_with_logo(
+        AliasKind::Model,
+        "gpt-",
+        "",
+        r"C:\icons\mark.png",
+        "#123456",
+    );
+    let logo = config
+        .alias_logo(AliasKind::Model, "gpt-5.1")
+        .expect("mapping icon");
     assert_eq!(logo.source, r"C:\icons\mark.png");
     assert_eq!(logo.bg, Some(0xFF12_3456));
 
     // A mapping without an image wears no icon, whatever the model is called.
     let mut config = Config::default();
     config.upsert_alias(AliasKind::Model, "gpt-", "");
-    assert!(config.model_logo("openai/gpt-5").is_none());
-    assert!(config.model_logo("claude-sonnet-4").is_none());
+    assert!(
+        config
+            .alias_logo(AliasKind::Model, "openai/gpt-5")
+            .is_none()
+    );
+    assert!(
+        config
+            .alias_logo(AliasKind::Model, "claude-sonnet-4")
+            .is_none()
+    );
+}
+
+#[test]
+fn every_kind_can_carry_an_icon() {
+    let mut config = Config::default();
+    config.upsert_alias_with_logo(
+        AliasKind::Provider,
+        "anthropic",
+        "A社",
+        r"C:\icons\a.png",
+        "",
+    );
+    config.upsert_alias_with_logo(
+        AliasKind::Agent,
+        "claude",
+        "CC",
+        r"C:\icons\cc.png",
+        "white",
+    );
+
+    let logo = config
+        .alias_logo(AliasKind::Provider, "Anthropic")
+        .expect("provider icon");
+    assert_eq!(logo.source, r"C:\icons\a.png");
+    assert_eq!(logo.bg, None);
+    assert!(config.alias_logo(AliasKind::Model, "Anthropic").is_none());
+
+    let logo = config
+        .alias_logo(AliasKind::Agent, "Claude Code")
+        .expect("agent icon");
+    assert_eq!(logo.bg, Some(0xFFFF_FFFF));
+    // The rewrite still applies alongside the icon.
+    assert_eq!(config.provider_aliases[0].to, "A社");
 }
 
 #[test]
@@ -381,7 +431,13 @@ fn icon_backgrounds_parse_colours_and_explain_transparency() {
 #[test]
 fn icon_mapping_settings_survive_json_and_old_files() {
     let mut config = Config::default();
-    config.upsert_model_alias("gpt-", "", r"C:\icons\mark.png", "#ffffff");
+    config.upsert_alias_with_logo(
+        AliasKind::Model,
+        "gpt-",
+        "",
+        r"C:\icons\mark.png",
+        "#ffffff",
+    );
     let json = serde_json::to_string(&config).expect("serializable");
     assert!(json.contains("\"logoBg\":\"#ffffff\""));
     let back: Config = serde_json::from_str(&json).expect("deserializable");
@@ -391,7 +447,7 @@ fn icon_mapping_settings_survive_json_and_old_files() {
     let legacy: Config =
         serde_json::from_str(r#"{"modelAliases":[{"from":"gpt-","to":""}]}"#).unwrap();
     assert!(legacy.model_aliases[0].logo.is_empty());
-    assert!(legacy.model_logo("gpt-5").is_none());
+    assert!(legacy.alias_logo(AliasKind::Model, "gpt-5").is_none());
 }
 
 #[test]
@@ -493,16 +549,26 @@ fn model_aliases_update_case_insensitively() {
 #[test]
 fn a_comma_separated_prefix_stays_one_rule() {
     let mut config = Config::default();
-    config.upsert_model_alias("deepseek, ds，DS-V3", "", r"C:\icons\mark.png", "");
+    config.upsert_alias_with_logo(
+        AliasKind::Model,
+        "deepseek, ds，DS-V3",
+        "",
+        r"C:\icons\mark.png",
+        "",
+    );
     assert_eq!(config.model_aliases.len(), 1);
     assert_eq!(config.model_aliases[0].from, "deepseek,ds,DS-V3");
     // Any of the prefixes matches, still through the one rule.
-    assert!(config.model_logo("deepseek-chat").is_some());
-    assert!(config.model_logo("ds-v3").is_some());
-    assert!(config.model_logo("qwen").is_none());
+    assert!(
+        config
+            .alias_logo(AliasKind::Model, "deepseek-chat")
+            .is_some()
+    );
+    assert!(config.alias_logo(AliasKind::Model, "ds-v3").is_some());
+    assert!(config.alias_logo(AliasKind::Model, "qwen").is_none());
 
     // Re-adding the same list updates it rather than appending.
-    config.upsert_model_alias("DeepSeek, ds，DS-V3", "ds", "", "");
+    config.upsert_alias_with_logo(AliasKind::Model, "DeepSeek, ds，DS-V3", "ds", "", "");
     assert_eq!(config.model_aliases.len(), 1);
     assert_eq!(config.model_aliases[0].to, "ds");
 
@@ -600,8 +666,9 @@ fn columns_move_one_step_without_changing_visibility() {
     let hidden = config.hidden_fields.clone();
     assert!(config.move_field(DisplayField::UpstreamModel, -1));
     assert_eq!(
-        &config.ordered_fields()[..3],
+        &config.ordered_fields()[..4],
         &[
+            DisplayField::Stream,
             DisplayField::UpstreamModel,
             DisplayField::Model,
             DisplayField::Protocol
@@ -617,7 +684,7 @@ fn columns_move_one_step_without_changing_visibility() {
 fn moving_past_column_boundaries_or_by_invalid_offsets_is_a_noop() {
     let mut config = Config::default();
     for (field, offset) in [
-        (DisplayField::Model, -1),
+        (DisplayField::Stream, -1),
         (DisplayField::CreatedAt, 1),
         (DisplayField::ProviderKey, -1),
         (DisplayField::Model, 0),
@@ -652,6 +719,7 @@ fn column_order_reset_and_show_all_are_independent() {
 fn display_field_labels_use_the_requested_names() {
     for (field, expected) in [
         (DisplayField::Model, "模型(思考强度)"),
+        (DisplayField::Stream, "流式"),
         (DisplayField::UpstreamModel, "上游回复的模型"),
         (DisplayField::Protocol, "接口类型"),
         (DisplayField::Agent, "agent"),
@@ -665,11 +733,12 @@ fn display_field_labels_use_the_requested_names() {
 
 #[test]
 fn every_display_field_has_a_label_and_a_stable_order() {
-    assert_eq!(DisplayField::ALL.len(), 17);
+    assert_eq!(DisplayField::ALL.len(), 18);
     for field in DisplayField::ALL {
         assert!(!field.label().is_empty());
     }
-    assert_eq!(DisplayField::ALL[0], DisplayField::Model);
+    assert_eq!(DisplayField::ALL[0], DisplayField::Stream);
+    assert_eq!(DisplayField::ALL[1], DisplayField::Model);
     // Round trips through the name the settings file uses.
     let json = serde_json::to_string(&DisplayField::ProviderKey).expect("serializable");
     assert_eq!(json, "\"providerKey\"");

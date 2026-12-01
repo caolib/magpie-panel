@@ -213,8 +213,7 @@ pub struct HiddenProvider {
 pub struct NameAlias {
     pub from: String,
     pub to: String,
-    /// Icon file (PNG/JPEG) a matching model row wears. Only model mappings
-    /// use it; the other kinds ignore it.
+    /// Icon file (PNG/JPEG) a matching row wears. Any kind may use it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub logo: String,
     /// Fill behind the icon, `#RRGGBB` (or `#AARRGGBB`), or `white`/`白色`.
@@ -308,6 +307,9 @@ impl AliasKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DisplayField {
+    /// 流式: whether the reply was streamed. Shown as one character right
+    /// after the status dot.
+    Stream,
     /// 模型: the model that actually served the request.
     Model,
     /// 声明模型: the model string the provider's reply carried.
@@ -351,7 +353,8 @@ pub enum DisplayField {
 
 impl DisplayField {
     /// Every configurable column, in default order.
-    pub const ALL: [DisplayField; 17] = [
+    pub const ALL: [DisplayField; 18] = [
+        DisplayField::Stream,
         DisplayField::Model,
         DisplayField::UpstreamModel,
         DisplayField::Protocol,
@@ -374,6 +377,7 @@ impl DisplayField {
     /// Name shown on the settings checkbox.
     pub fn label(self) -> &'static str {
         match self {
+            DisplayField::Stream => "流式",
             DisplayField::Model => "模型(思考强度)",
             DisplayField::UpstreamModel => "上游回复的模型",
             DisplayField::Protocol => "接口类型",
@@ -560,6 +564,12 @@ impl Config {
                     if config.period.trim().is_empty() {
                         config.period = "30d".into();
                     }
+                    // A config written before the stream field existed lacks
+                    // it; put it where it belongs, right after the status dot,
+                    // instead of appending it to the far right.
+                    if !config.field_order.contains(&DisplayField::Stream) {
+                        config.field_order.insert(0, DisplayField::Stream);
+                    }
                     config.field_order = config.ordered_fields();
                     (config, ConfigLoadStatus::Ok)
                 }
@@ -709,25 +719,29 @@ impl Config {
         }
     }
 
-    /// Add or update a model mapping together with the icon it wears. An empty
-    /// `logo` clears the icon; there is no built-in mark.
-    pub fn upsert_model_alias(&mut self, from: &str, to: &str, logo: &str, logo_bg: &str) {
+    /// Add or update a mapping together with the icon it wears. An empty
+    /// `logo` clears the icon; there is no built-in mark. Used by every kind.
+    pub fn upsert_alias_with_logo(
+        &mut self,
+        kind: AliasKind,
+        from: &str,
+        to: &str,
+        logo: &str,
+        logo_bg: &str,
+    ) {
         let from = Self::normalize_alias_from(from);
         if from.is_empty() {
             return;
         }
         let key = from.to_lowercase();
-        match self
-            .model_aliases
-            .iter_mut()
-            .find(|a| a.from.to_lowercase() == key)
-        {
+        let aliases = self.aliases_mut(kind);
+        match aliases.iter_mut().find(|a| a.from.to_lowercase() == key) {
             Some(slot) => {
                 slot.to = to.to_string();
                 slot.logo = logo.to_string();
                 slot.logo_bg = logo_bg.to_string();
             }
-            None => self.model_aliases.push(NameAlias {
+            None => aliases.push(NameAlias {
                 from,
                 to: to.to_string(),
                 logo: logo.to_string(),
@@ -736,15 +750,13 @@ impl Config {
         }
     }
 
-    /// The icon a raw model name wears: the first matching model mapping that
+    /// The icon a raw name wears for one kind: the first matching mapping that
     /// names an image. Matching happens before display aliases run, so renaming
-    /// a model does not remove its icon.
-    pub fn model_logo(&self, raw_model: &str) -> Option<Arc<ModelLogo>> {
-        self.model_aliases.iter().find_map(|alias| {
+    /// a name does not remove its icon.
+    pub fn alias_logo(&self, kind: AliasKind, raw: &str) -> Option<Arc<ModelLogo>> {
+        self.aliases(kind).iter().find_map(|alias| {
             let source = alias.logo.trim();
-            if source.is_empty()
-                || !Self::alias_tokens(&alias.from).any(|t| contains_ci(raw_model, t))
-            {
+            if source.is_empty() || !Self::alias_tokens(&alias.from).any(|t| contains_ci(raw, t)) {
                 return None;
             }
             Some(Arc::new(ModelLogo {

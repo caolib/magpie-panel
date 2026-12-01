@@ -35,6 +35,10 @@ const PROVIDER_MAX_WIDTH: f32 = 180.0;
 /// The status cell is a dot, not a word.
 const STATUS_DOT: &str = "●";
 
+/// The stream cell is one character too: white for a streamed reply, grey
+/// otherwise, so the letter itself never changes width.
+const STREAM_MARK: &str = "流";
+
 /// Replaces the status dot when Magpie recorded the call as the agent
 /// compacting its context (`kind == "compact"`).
 const COMPACT_SHAPE: &str = "▲";
@@ -71,7 +75,7 @@ impl Column {
             let keep = match field {
                 // One caller for every row: the header carries the name
                 // instead, and the column stops taking width.
-                DisplayField::Agent => v.single_agent().is_none(),
+                DisplayField::Agent => v.single_agent_row().is_none(),
                 DisplayField::Retry => v.rows.iter().any(has_retry),
                 // The cache cell already carries the status code of a failed
                 // request, so the error column only earns its width when the
@@ -102,6 +106,7 @@ impl Column {
                 .into(),
             ),
             Column::Field(field) => match field {
+                DisplayField::Stream => Some(STREAM_MARK.into()),
                 DisplayField::Model => Some(row.display_model()),
                 DisplayField::UpstreamModel => row
                     .served_model
@@ -161,12 +166,9 @@ impl Column {
         match self {
             Column::Status => theme::status_color(row.status),
             Column::Field(field) => match field {
-                DisplayField::Model if row.fable_input_high => theme::RED,
-                DisplayField::Model => models
-                    .iter()
-                    .find(|(key, _)| *key == panel::model_color_key(row))
-                    .map(|(_, color)| *color)
-                    .unwrap_or(theme::TEXT),
+                DisplayField::Stream if row.stream => model_color(row, models),
+                DisplayField::Stream => theme::TEXT_DIM,
+                DisplayField::Model => model_color(row, models),
                 DisplayField::UpstreamModel | DisplayField::Protocol => theme::TEXT_DIM,
                 DisplayField::Agent => theme::TEXT_FAINT,
                 DisplayField::Provider => providers
@@ -202,6 +204,32 @@ impl Column {
     }
 }
 
+/// The icon a column's cell wears, from the row's pre-resolved mappings.
+fn cell_logo<'a>(
+    row: &'a Row,
+    column: &Column,
+) -> Option<&'a std::sync::Arc<crate::config::ModelLogo>> {
+    match column {
+        Column::Field(DisplayField::Model) => row.logo.as_ref(),
+        Column::Field(DisplayField::Provider) => row.provider_logo.as_ref(),
+        Column::Field(DisplayField::Agent) => row.agent_logo.as_ref(),
+        _ => None,
+    }
+}
+
+/// The model cell's colour, shared by the stream mark so a highlighted row
+/// keeps one name colour: the alert red wins, then the per-model palette.
+fn model_color(row: &Row, models: &[(panel::ModelColorKey<'_>, u32)]) -> u32 {
+    if row.fable_input_high {
+        return theme::RED;
+    }
+    models
+        .iter()
+        .find(|(key, _)| *key == panel::model_color_key(row))
+        .map(|(_, color)| *color)
+        .unwrap_or(theme::TEXT)
+}
+
 /// The whole latency cell takes one colour, keyed on the first-token reading:
 /// that is the wait an operator feels. A request still in flight has no first
 /// token yet, so its running total stands in.
@@ -222,7 +250,7 @@ fn has_retry(row: &Row) -> bool {
 
 fn retry_text(row: &Row) -> Option<String> {
     if row.handed_on {
-        return Some("交".into());
+        return Some("换".into());
     }
     (row.tries > 1).then(|| format!("{}×", row.tries - 1))
 }
@@ -349,7 +377,7 @@ fn column_widths(
                     // shrink the column — and with it the window.
                     cell = cell.max(measure(STATUS_DOT)).max(measure(COMPACT_SHAPE));
                 }
-                if *column == Column::Field(DisplayField::Model) && row.logo.is_some() {
+                if cell_logo(row, column).is_some() {
                     // The mark and its gap are part of the cell's width, so
                     // the text keeps its own breathing room.
                     cell += (theme::ICON_SIZE + theme::ICON_GAP) * scale;
@@ -438,19 +466,22 @@ pub(super) fn draw(
         }
         let mut x = rect.x;
         for (column, width) in columns.iter().zip(&widths) {
+            let logo = cell_logo(row, column);
+            let icon_advance = if logo.is_some() {
+                (theme::ICON_SIZE + theme::ICON_GAP) * m.scale
+            } else {
+                0.0
+            };
             let text = column.text(row, v.now);
             let text = if *column == Column::Field(DisplayField::Provider) {
-                ellipsize(&text, cell_text_width(*width, m.scale), |s| {
-                    p.dual_measure(&fonts.small, s)
-                })
+                let room = (cell_text_width(*width, m.scale) - icon_advance).max(0.0);
+                ellipsize(&text, room, |s| p.dual_measure(&fonts.small, s))
             } else {
                 text
             };
             let mut text_x = x + hpad;
             let mut text_w = width - hpad * 2.0;
-            if *column == Column::Field(DisplayField::Model)
-                && let Some(logo) = row.logo.as_ref()
-            {
+            if let Some(logo) = logo {
                 // Whole device pixels for the square and the picture inside it:
                 // a fractional offset makes the mark sit a pixel off centre.
                 let side = (theme::ICON_SIZE * m.scale).round();

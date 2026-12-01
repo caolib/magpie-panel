@@ -1121,10 +1121,11 @@ fn dispatch(hwnd: HWND, action: Action) {
                             s.app.config.remove_alias_from(kind, &old_from);
                         }
                         if !from.is_empty() {
-                            match (kind, logo, bg) {
-                                (crate::config::AliasKind::Model, Some(logo), Some(bg)) => {
-                                    s.app.config.upsert_model_alias(&from, &to, &logo, &bg)
-                                }
+                            match (logo, bg) {
+                                (Some(logo), Some(bg)) => s
+                                    .app
+                                    .config
+                                    .upsert_alias_with_logo(kind, &from, &to, &logo, &bg),
                                 _ => s.app.config.upsert_alias(kind, &from, &to),
                             }
                         }
@@ -1213,6 +1214,8 @@ fn paint(hwnd: HWND) {
                     .config
                     .model_aliases
                     .iter()
+                    .chain(s.app.config.provider_aliases.iter())
+                    .chain(s.app.config.agent_aliases.iter())
                     .map(|alias| alias.logo.trim())
                     .filter(|logo| !logo.is_empty()),
             );

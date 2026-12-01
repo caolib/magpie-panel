@@ -70,10 +70,20 @@ fn one_trimmed_caller_rides_in_the_header() {
         row(r#"{"model":"a","agentName":" Claude Code "}"#, "a1"),
         row(r#"{"model":"b","agentName":"Claude Code"}"#, "a1"),
     ];
-    assert_eq!(view(&rows, &[]).single_agent(), Some("Claude Code"));
+    assert_eq!(
+        view(&rows, &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        Some("Claude Code")
+    );
     // Nothing on screen, nothing to announce.
     let empty: &[Row] = &[];
-    assert_eq!(view(empty, &[]).single_agent(), None);
+    assert_eq!(
+        view(empty, &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        None
+    );
 }
 
 #[test]

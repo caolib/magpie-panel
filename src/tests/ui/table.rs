@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::AliasKind;
 use crate::ui::panel::ListView;
 
 fn row(json: &str) -> Row {
@@ -55,6 +56,21 @@ fn the_status_dot_always_leads() {
 }
 
 #[test]
+fn the_stream_column_follows_the_status_dot() {
+    let streamed = row(FULL); // FULL carries ttft_ms, so it was streamed
+    let plain = row(r#"{"model":"a"}"#);
+    let rows = [streamed.clone(), plain.clone()];
+    let v = view(&rows, &[]);
+    let columns = Column::all(&v);
+    assert_eq!(columns[1], Column::Field(DisplayField::Stream));
+    let cell = columns[1];
+    assert_eq!(cell.text(&streamed, 0), "流");
+    assert_eq!(cell.color(&streamed, &v, &[], &[]), theme::TEXT);
+    assert_eq!(cell.text(&plain, 0), "流");
+    assert_eq!(cell.color(&plain, &v, &[], &[]), theme::TEXT_DIM);
+}
+
+#[test]
 fn failed_rows_keep_the_dot_and_gain_a_faint_red_wash() {
     let rows = [row(FULL)];
     let columns = Column::all(&view(&rows, &[]));
@@ -106,7 +122,12 @@ fn the_agent_column_steps_aside_for_one_caller() {
         row(r#"{"model":"b","agent":"Claude Code"}"#),
     ];
     assert!(!fields(&same, &[]).contains(&DisplayField::Agent));
-    assert_eq!(view(&same, &[]).single_agent(), Some("Claude Code"));
+    assert_eq!(
+        view(&same, &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        Some("Claude Code")
+    );
 
     // A second caller brings the column back.
     let mixed = [
@@ -114,7 +135,12 @@ fn the_agent_column_steps_aside_for_one_caller() {
         row(r#"{"model":"b","agent":"Codex"}"#),
     ];
     assert!(fields(&mixed, &[]).contains(&DisplayField::Agent));
-    assert_eq!(view(&mixed, &[]).single_agent(), None);
+    assert_eq!(
+        view(&mixed, &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        None
+    );
 
     // One row without a caller is not proof of "only this caller".
     let partial = [
@@ -122,18 +148,38 @@ fn the_agent_column_steps_aside_for_one_caller() {
         row(r#"{"model":"b"}"#),
     ];
     assert!(fields(&partial, &[]).contains(&DisplayField::Agent));
-    assert_eq!(view(&partial, &[]).single_agent(), None);
+    assert_eq!(
+        view(&partial, &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        None
+    );
 
     // A single row counts: every row names the same caller.
     let single = [row(r#"{"model":"a","agentName":"Claude Code"}"#)];
     assert!(!fields(&single, &[]).contains(&DisplayField::Agent));
-    assert_eq!(view(&single, &[]).single_agent(), Some("Claude Code"));
+    assert_eq!(
+        view(&single, &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        Some("Claude Code")
+    );
 
     // The settings window has the final say.
     let hidden = [DisplayField::Agent];
     assert!(!fields(&same, &hidden).contains(&DisplayField::Agent));
-    assert_eq!(view(&same, &hidden).single_agent(), None);
-    assert_eq!(view(&[], &[]).single_agent(), None);
+    assert_eq!(
+        view(&same, &hidden)
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        None
+    );
+    assert_eq!(
+        view(&[], &[])
+            .single_agent_row()
+            .and_then(|r| r.agent.as_deref()),
+        None
+    );
 }
 
 #[test]
@@ -352,7 +398,7 @@ fn retry_cells_distinguish_a_retry_from_a_handover() {
     );
     assert_eq!(
         Column::Field(DisplayField::Retry).text(&row(r#"{"handed_on":true}"#), 0),
-        "交"
+        "换"
     );
     assert_eq!(Column::Field(DisplayField::Retry).text(&row("{}"), 0), "");
 }
@@ -645,7 +691,13 @@ fn a_mapped_icon_reserves_room_before_the_model_name() {
     let measure = |s: &str| s.chars().count() as f32;
     let columns = [Column::Field(DisplayField::Model)];
     let mut config = crate::config::Config::default();
-    config.upsert_model_alias("gpt-", "", r"C:\icons\mark.png", "#123456");
+    config.upsert_alias_with_logo(
+        AliasKind::Model,
+        "gpt-",
+        "",
+        r"C:\icons\mark.png",
+        "#123456",
+    );
 
     let gpt = [row(r#"{"model":"gpt-5"}"#).for_display(&config)];
     assert!(gpt[0].logo.is_some(), "the mapping supplies the mark");
@@ -669,6 +721,39 @@ fn a_mapped_icon_reserves_room_before_the_model_name() {
     let logo = gpt[0].logo.as_ref().expect("mapped icon");
     assert_eq!(logo.source, r"C:\icons\mark.png");
     assert_eq!(logo.bg, Some(0xFF12_3456));
+}
+
+#[test]
+fn provider_and_agent_mappings_supply_their_icons() {
+    let mut config = crate::config::Config::default();
+    config.upsert_alias_with_logo(AliasKind::Provider, "anthropic", "", r"C:\icons\a.png", "");
+    config.upsert_alias_with_logo(
+        AliasKind::Agent,
+        "claude",
+        "",
+        r"C:\icons\cc.png",
+        "#000000",
+    );
+
+    let rows = [row(
+        r#"{"provider":"anthropic","providerName":"Anthropic","agent":"cc","agentName":"Claude Code"}"#,
+    )
+    .for_display(&config)];
+    assert_eq!(
+        rows[0].provider_logo.as_ref().map(|l| l.source.as_str()),
+        Some(r"C:\icons\a.png")
+    );
+    let agent_logo = rows[0].agent_logo.as_ref().expect("agent icon");
+    assert_eq!(agent_logo.source, r"C:\icons\cc.png");
+    assert_eq!(agent_logo.bg, Some(0xFF00_0000));
+
+    // Against a default config neither name wears a mark.
+    let plain = [row(
+        r#"{"provider":"anthropic","providerName":"Anthropic","agent":"cc","agentName":"Claude Code"}"#,
+    )
+    .for_display(&crate::config::Config::default())];
+    assert!(plain[0].provider_logo.is_none());
+    assert!(plain[0].agent_logo.is_none());
 }
 
 #[test]

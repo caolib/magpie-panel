@@ -777,11 +777,10 @@ impl Layout {
             },
             "简写 · 留空删除",
         );
-        // Only model mappings wear icons, so the icon row exists only there.
-        let mut list_y = 132.0;
-        if kind == AliasKind::Model {
-            // The icon path, a pick button and the background colour. The
-            // cells are native edits placed by `sync_edit_boxes`.
+        // Every kind can wear an icon, the same way models do. The cells are
+        // native edits placed by `sync_edit_boxes`.
+        let list_y = 192.0;
+        {
             let gap = 8.0;
             let pick_w = 76.0;
             // The path is usually short; a fixed cell keeps it from stretching
@@ -849,7 +848,6 @@ impl Layout {
                 body: true,
                 check: false,
             });
-            list_y = 192.0;
         }
         // The two native edit cells; the controls only carry geometry so
         // painting and Tab order agree.

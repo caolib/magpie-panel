@@ -224,7 +224,7 @@ fn the_fields_tab_offers_a_separate_auto_grouping_checkbox() {
             l.focus_next(&mut state, false);
             assert_eq!(state.focus, Some(Action::FableInputAlert));
             l.focus_next(&mut state, false);
-            assert_eq!(state.focus, Some(Action::Field(DisplayField::Model)));
+            assert_eq!(state.focus, Some(Action::Field(DisplayField::Stream)));
             l.focus_next(&mut state, true);
             assert_eq!(state.focus, Some(Action::FableInputAlert));
             l.focus_next(&mut state, true);
@@ -439,7 +439,7 @@ fn moving_a_field_keeps_button_focus_and_falls_back_to_its_checkbox_at_endpoints
     for (field, offset, endpoint) in [
         (DisplayField::Model, 1, false),
         (DisplayField::CreatedAt, -1, false),
-        (DisplayField::UpstreamModel, -1, true),
+        (DisplayField::Model, -1, true),
         (DisplayField::Account, 1, true),
     ] {
         for (width, height) in [(WIDTH, HEIGHT), (MIN_WIDTH, MIN_HEIGHT)] {
@@ -930,7 +930,7 @@ fn the_mappings_tab_lists_the_active_kinds_aliases() {
 }
 
 #[test]
-fn only_model_mappings_offer_an_icon() {
+fn every_mapping_kind_offers_an_icon() {
     let mut app = app();
     app.config.provider_aliases = vec![NameAlias {
         from: "Anthropic".into(),
@@ -947,18 +947,16 @@ fn only_model_mappings_offer_an_icon() {
         Action::AliasBgInput,
         Action::PickLogo,
     ];
-    let l = Layout::new(&app, &state, WIDTH, HEIGHT);
-    for action in &icon_actions {
-        assert!(l.controls.iter().any(|c| c.action == *action), "{action:?}");
-    }
-    // Provider names are not models, so the icon row disappears with the tab.
-    state.alias_kind = AliasKind::Provider;
-    let l = Layout::new(&app, &state, WIDTH, HEIGHT);
-    for action in &icon_actions {
-        assert!(
-            !l.controls.iter().any(|c| c.action == *action),
-            "{action:?} should be hidden"
-        );
+    // Provider and caller mappings wear icons just like models.
+    for kind in AliasKind::ALL {
+        state.alias_kind = kind;
+        let l = Layout::new(&app, &state, WIDTH, HEIGHT);
+        for action in &icon_actions {
+            assert!(
+                l.controls.iter().any(|c| c.action == *action),
+                "{action:?} missing for {kind:?}"
+            );
+        }
     }
 }
 
@@ -1051,7 +1049,7 @@ fn mapping_form_fields_carry_short_captions() {
     for text in ["匹配前缀", "简写 · 留空删除"] {
         assert!(texts.contains(&text), "{text} missing");
     }
-    // Icon captions only exist for model mappings.
+    // The icon captions exist for every kind.
     for text in ["图标路径（PNG/JPG）", "底色 · 留空透明"] {
         assert!(texts.contains(&text), "{text} missing");
     }
@@ -1063,7 +1061,7 @@ fn mapping_form_fields_carry_short_captions() {
     let l = Layout::new(&app, &state, WIDTH, HEIGHT);
     let texts: Vec<_> = l.labels.iter().map(|label| label.text.as_str()).collect();
     for text in ["图标路径（PNG/JPG）", "底色 · 留空透明"] {
-        assert!(!texts.contains(&text), "{text} should be hidden");
+        assert!(texts.contains(&text), "{text} should be shown");
     }
 }
 

@@ -1806,45 +1806,51 @@ fn paint(hwnd: HWND) -> Option<i32> {
         // Draw the whole frame into an off-screen bitmap and present it with one
         // BitBlt. Painting the window DC directly lets each invalidate show a
         // partially drawn frame, which the user sees as flicker.
-        let desired =
-            with_double_buffer(hdc, rc, |painter| {
-                State::with(|s| {
-                    if s.app.is_login() {
-                        if let Some(form) = s.app.login.as_ref() {
-                            login::draw(&painter, &s.fonts, form, m);
-                        }
-                        None
-                    } else {
-                        // Re-read any icon whose file changed since the last frame;
-                        // the cache checks one timestamp per distinct source.
-                        s.logos.refresh(s.app.rows.iter().filter_map(|row| {
-                            row.logo.as_deref().map(|logo| logo.source.as_str())
-                        }));
-                        let view = ListView {
-                            rows: &s.app.rows,
-                            now: now_unix(),
-                            scroll: s.app.scroll,
-                            hover: s.app.hover,
-                            selected: s.app.selected,
-                            status_text: s.app.status.clone(),
-                            accounts: &s.app.accounts,
-                            settings_alert: s.app.any_issue(),
-                            pinned: s.app.config.pin_position,
-                            filter: s.app.filter,
-                            hidden_fields: &s.app.config.hidden_fields,
-                            field_order: s.app.config.ordered_fields(),
-                            name_color_theme: s.app.config.name_color_theme,
-                            query: s.app.query.as_deref(),
-                            query_draft: &s.app.query_draft,
-                            query_editing: s.app.query_editing,
-                            query_caret: s.app.query_caret,
-                        };
-                        panel::draw(&painter, &s.fonts, m, &view, &s.logos)
+        let desired = with_double_buffer(hdc, rc, |painter| {
+            State::with(|s| {
+                if s.app.is_login() {
+                    if let Some(form) = s.app.login.as_ref() {
+                        login::draw(&painter, &s.fonts, form, m);
                     }
-                })
-                .flatten()
+                    None
+                } else {
+                    // Re-read any icon whose file changed since the last frame;
+                    // the cache checks one timestamp per distinct source.
+                    s.logos.refresh(s.app.rows.iter().flat_map(|row| {
+                        [
+                            row.logo.as_deref(),
+                            row.provider_logo.as_deref(),
+                            row.agent_logo.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .map(|logo| logo.source.as_str())
+                    }));
+                    let view = ListView {
+                        rows: &s.app.rows,
+                        now: now_unix(),
+                        scroll: s.app.scroll,
+                        hover: s.app.hover,
+                        selected: s.app.selected,
+                        status_text: s.app.status.clone(),
+                        accounts: &s.app.accounts,
+                        settings_alert: s.app.any_issue(),
+                        pinned: s.app.config.pin_position,
+                        filter: s.app.filter,
+                        hidden_fields: &s.app.config.hidden_fields,
+                        field_order: s.app.config.ordered_fields(),
+                        name_color_theme: s.app.config.name_color_theme,
+                        query: s.app.query.as_deref(),
+                        query_draft: &s.app.query_draft,
+                        query_editing: s.app.query_editing,
+                        query_caret: s.app.query_caret,
+                    };
+                    panel::draw(&painter, &s.fonts, m, &view, &s.logos)
+                }
             })
-            .flatten();
+            .flatten()
+        })
+        .flatten();
 
         let _ = EndPaint(hwnd, &ps);
 
