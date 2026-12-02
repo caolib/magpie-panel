@@ -312,11 +312,32 @@ fn load_live_metadata(
                 .filter(|kind| !kind.is_empty())
                 .map(str::to_string);
             // The feed's provider is only the initial route. Candidate order
-            // is not execution order; the last try identifies the actual provider.
+            // is not execution order; the last try identifies the actual
+            // provider. Candidate ids repeat across models, so narrow by the
+            // try's model first and fall back to the id alone.
             if let Some(attempt) = route.tries.last().filter(|t| !t.id.trim().is_empty()) {
-                let mut candidates = route.order.iter().filter(|c| c.id == attempt.id);
-                if let Some(candidate) = candidates.next()
-                    && candidates.next().is_none()
+                let attempt_model = attempt
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|model| !model.is_empty());
+                let unique = |by_model: bool| {
+                    let mut candidates = route.order.iter().filter(|c| {
+                        c.id == attempt.id
+                            && (!by_model
+                                || attempt_model.is_none_or(|model| {
+                                    c.model.as_deref().map(str::trim) == Some(model)
+                                }))
+                    });
+                    let candidate = candidates.next()?;
+                    candidates.next().is_none().then_some(candidate)
+                };
+                let candidate = if attempt_model.is_some() {
+                    unique(true).or_else(|| unique(false))
+                } else {
+                    unique(false)
+                };
+                if let Some(candidate) = candidate
                     && let Some(provider) = candidate
                         .provider
                         .as_deref()
@@ -637,6 +658,29 @@ mod tests {
         assert_eq!(row.provider.as_deref(), Some("WorkBuddy"));
         assert_eq!(row.tries, 2);
         assert_eq!(row.status_code, Some(429));
+    }
+
+    #[test]
+    fn live_provider_disambiguates_repeated_candidate_ids_by_model() {
+        let page = serde_json::json!({"routes":[{
+            "id":7,"time":"2026-10-20T09:00:00Z","session":"s","agent":"cli","model":"m",
+            "provider":"raccoon",
+            "order":[
+                {"id":"acct","provider":"workbuddy-ai","name":"WorkBuddy AI","kind":"account","who":"a","model":"deepseek-v4.1-flash"},
+                {"id":"acct","provider":"workbuddy-ai","name":"WorkBuddy AI","kind":"account","who":"a","model":"deepseek-v4.1-flash-sg"},
+                {"id":"raccoon","provider":"raccoon","name":"商汤小浣熊","kind":"account","who":"r","model":"deepseek-v4.1-flash"}
+            ],
+            "tries":[{"id":"acct","model":"deepseek-v4.1-flash-sg","done":false}]
+        }]});
+        let mut request = live_request();
+        request.provider = Some("raccoon".into());
+        let mut active = vec![request];
+        load_live_metadata("http://localhost:3425", &mut active, || {
+            Ok(serde_json::from_value(page).unwrap())
+        });
+        let row = Row::from_active(&active[0]);
+        assert_eq!(row.provider_id.as_deref(), Some("workbuddy-ai"));
+        assert_eq!(row.provider.as_deref(), Some("WorkBuddy AI"));
     }
 
     #[test]

@@ -140,6 +140,10 @@ impl Entry {
         let show_account = attempt
             .provider_identity()
             .is_some_and(|provider| multi_account_providers.contains(provider));
+        // The account opt-in also governs the key-name fallback.
+        let show_key = attempt
+            .provider_identity()
+            .is_some_and(|provider| config.shows_provider_account(provider));
         let provider = attempt
             .provider
             .as_deref()
@@ -147,7 +151,7 @@ impl Entry {
         let provider = provider_label(
             provider.as_deref(),
             attempt.provider_account.as_deref().filter(|_| show_account),
-            attempt.provider_key.as_deref(),
+            attempt.provider_key.as_deref().filter(|_| show_key),
         )
         .unwrap_or_else(|| fmt::BLANK.into());
         let kinds: Vec<_> = [attempt.fail.as_deref(), attempt.error_type.as_deref()]

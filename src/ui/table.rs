@@ -35,8 +35,9 @@ const PROVIDER_MAX_WIDTH: f32 = 180.0;
 /// The status cell is a dot, not a word.
 const STATUS_DOT: &str = "●";
 
-/// The stream cell is one character too: white for a streamed reply, grey
-/// otherwise, so the letter itself never changes width.
+/// The stream cell is one character too: the model's colour when the reply
+/// was streamed, grey when it certainly was not, and blank when the record
+/// cannot tell (a failed or live row).
 const STREAM_MARK: &str = "流";
 
 /// Replaces the status dot when Magpie recorded the call as the agent
@@ -84,6 +85,7 @@ impl Column {
                     !v.shows(DisplayField::Cache)
                         && v.rows.iter().any(|row| error_code(row).is_some())
                 }
+                DisplayField::Stream => v.rows.iter().any(|row| row.stream.is_some()),
                 DisplayField::UpstreamModel => v.rows.iter().any(|row| row.served_model.is_some()),
                 _ => true,
             };
@@ -106,7 +108,7 @@ impl Column {
                 .into(),
             ),
             Column::Field(field) => match field {
-                DisplayField::Stream => Some(STREAM_MARK.into()),
+                DisplayField::Stream => row.stream.map(|_| STREAM_MARK.to_string()),
                 DisplayField::Model => Some(row.display_model()),
                 DisplayField::UpstreamModel => row
                     .served_model
@@ -166,7 +168,7 @@ impl Column {
         match self {
             Column::Status => theme::status_color(row.status),
             Column::Field(field) => match field {
-                DisplayField::Stream if row.stream => model_color(row, models),
+                DisplayField::Stream if row.stream == Some(true) => model_color(row, models),
                 DisplayField::Stream => theme::TEXT_DIM,
                 DisplayField::Model => model_color(row, models),
                 DisplayField::UpstreamModel | DisplayField::Protocol => theme::TEXT_DIM,

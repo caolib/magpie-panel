@@ -161,6 +161,9 @@ pub struct UsageRecord {
     /// Time to first text, reasoning or tool-call content.
     #[serde(default)]
     pub ttft_ms: Option<i64>,
+    /// Time to the first text content; absent when nothing was streamed.
+    #[serde(default)]
+    pub first_text_ms: Option<i64>,
     /// HTTP status recorded for the request. `0` is not a pending marker.
     #[serde(default)]
     pub status: Option<i64>,
@@ -229,6 +232,9 @@ pub struct RouteCandidate {
     pub who: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
+    /// Candidate model, used to tell apart candidates that share an id.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -624,9 +630,11 @@ pub struct Row {
     pub served_model: Option<String>,
     /// Magpie's raw call kind; `"compact"` marks a context-compaction request.
     pub kind: Option<String>,
-    /// The reply was streamed. Magpie records `ttft_ms` only for streamed
-    /// replies, so its presence is the only stream marker on a usage row.
-    pub stream: bool,
+    /// Whether the reply was streamed: `Some(true)` when Magpie timed a first
+    /// token, `Some(false)` when a successful row carries no stream timing
+    /// (so it certainly was not streamed), `None` when a failed or live row
+    /// cannot tell.
+    pub stream: Option<bool>,
     /// Icon the model cell wears, from the model mappings. Captured before
     /// display aliases rewrite the name.
     pub logo: Option<Arc<crate::config::ModelLogo>>,
@@ -644,6 +652,10 @@ pub struct Row {
     pub multi_account_providers: Arc<HashSet<String>>,
     pub provider_account: Option<String>,
     pub provider_key: Option<String>,
+    /// Whether this supplier's account label (subscription account or the
+    /// upstream key name) may show. `for_display` resolves it from the
+    /// `accountProviders` whitelist; raw rows keep it on.
+    pub show_account: bool,
     /// The agent's display name, falling back to its id.
     pub agent: Option<String>,
     pub host: Option<String>,
@@ -713,6 +725,9 @@ impl Row {
             .as_deref()
             .and_then(|a| config.alias_logo(crate::config::AliasKind::Agent, a));
         row.fable_input_high &= config.fable_input_alert;
+        row.show_account = self
+            .provider_identity()
+            .is_some_and(|provider| config.shows_provider_account(provider));
         if !config.model_aliases.is_empty() {
             row.requested_model = display_model_name(&row.requested_model, &config.model_aliases);
             row.model = display_model_name(&row.model, &config.model_aliases);
@@ -739,23 +754,22 @@ impl Row {
     /// Only multi-account suppliers show accounts, limited to six characters
     /// without an ellipsis. Raw names and API-key labels stay unchanged.
     pub fn provider_label(&self) -> Option<String> {
-        let show_account = self
+        let show_multi_account = self
             .provider_identity()
             .is_some_and(|provider| self.multi_account_providers.contains(provider));
         let account = self
             .provider_account
             .as_deref()
-            .filter(|_| show_account)
+            .filter(|_| show_multi_account)
             .map(str::trim)
             .map(|account| match account.char_indices().nth(6) {
                 Some((end, _)) => &account[..end],
                 None => account,
             });
-        provider_label(
-            self.provider.as_deref(),
-            account,
-            self.provider_key.as_deref(),
-        )
+        // The opt-in covers the key-name fallback too, so turning the account
+        // label off leaves only the provider name.
+        let key = self.provider_key.as_deref().filter(|_| self.show_account);
+        provider_label(self.provider.as_deref(), account, key)
     }
 
     pub fn from_record(record: &UsageRecord) -> Self {
@@ -798,7 +812,17 @@ impl Row {
             model,
             served_model: non_empty(record.served.as_deref()),
             kind: non_empty(record.kind.as_deref()),
-            stream: record.ttft_ms.is_some_and(|ms| ms > 0),
+            stream: if record.ttft_ms.is_some_and(|ms| ms > 0)
+                || record.first_text_ms.is_some_and(|ms| ms > 0)
+            {
+                Some(true)
+            } else if failed {
+                // A streamed reply that failed before any content has no
+                // timing either, so the absence is not proof.
+                None
+            } else {
+                Some(false)
+            },
             logo: None,
             provider_logo: None,
             agent_logo: None,
@@ -809,6 +833,7 @@ impl Row {
             multi_account_providers: Arc::default(),
             provider_account: non_empty(record.provider_account.as_deref()),
             provider_key: non_empty(record.provider_key_name.as_deref()),
+            show_account: true,
             agent: non_empty(record.agent_name.as_deref())
                 .or_else(|| non_empty(record.agent.as_deref())),
             host: non_empty(record.host.as_deref()),
@@ -866,13 +891,14 @@ impl Row {
             model,
             served_model: None,
             kind: non_empty(active.trace_kind.as_deref()),
-            stream: false,
+            stream: None,
             raw_provider: provider.clone(),
             provider,
             provider_id,
             multi_account_providers: Arc::default(),
             provider_account: non_empty(active.trace_provider_account.as_deref()),
             provider_key: non_empty(active.trace_provider_key.as_deref()),
+            show_account: true,
             agent: non_empty(active.agent.as_deref()),
             host: None,
             endpoint: None,
@@ -976,6 +1002,12 @@ impl Row {
     /// Magpie marked this call as the agent compacting its context.
     pub fn is_compaction(&self) -> bool {
         self.kind.as_deref() == Some("compact")
+    }
+
+    /// Magpie's own web-search call. It carries no model and is not an
+    /// inference request, so the table leaves it out.
+    pub fn is_search(&self) -> bool {
+        self.kind.as_deref() == Some("web_search")
     }
 
     /// How the inbound and upstream endpoints relate, for the protocol cell.

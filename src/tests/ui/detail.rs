@@ -18,7 +18,11 @@ const FULL: &str = r#"{
 
 #[test]
 fn details_only_contain_the_five_requested_fields() {
-    let doc = Doc::with_detail(&row(FULL), &ExecutionDetail::loading(), &Config::default());
+    let config = Config {
+        account_providers: vec!["Anthropic".into()],
+        ..Default::default()
+    };
+    let doc = Doc::with_detail(&row(FULL), &ExecutionDetail::loading(), &config);
     assert_eq!(doc.rows.len(), 1);
     assert_eq!(
         doc.rows[0].cells(),
@@ -59,6 +63,7 @@ fn recovered_success_keeps_each_failure_and_final_result_in_order() {
             DisplayField::Provider,
             DisplayField::Model,
         ],
+        account_providers: vec!["Provider".into()],
         ..Default::default()
     };
     let doc = Doc::with_detail(&raw, &ExecutionDetail::from_route(&route, &raw), &config);
@@ -164,8 +169,12 @@ fn loading_details_preserve_connection_visibility_and_key_fallback() {
             "P",
         ),
         (
-            r#"{"provider":"single","providerName":"Provider","providerAccount":"only","providerKeyName":"key"}"#,
+            r#"{"provider":"multi","providerName":"Provider","providerKeyName":"key"}"#,
             "P-key",
+        ),
+        (
+            r#"{"provider":"single","providerName":"Provider","providerAccount":"only","providerKeyName":"key"}"#,
+            "P",
         ),
     ] {
         let mut raw = row(json);
@@ -227,7 +236,7 @@ fn trace_and_history_only_expand_suppliers_with_distinct_accounts() {
             logo: String::new(),
             logo_bg: String::new(),
         }],
-        account_providers: vec!["p".into()],
+        account_providers: vec!["p".into(), "q".into()],
         ..Default::default()
     };
     let mut history = ExecutionDetail::loading();
@@ -391,6 +400,7 @@ fn copy_preserves_long_multiline_errors_and_mapping_is_applied_once() {
         model_aliases: vec![alias.clone()],
         provider_aliases: vec![alias.clone()],
         agent_aliases: vec![alias],
+        account_providers: vec!["aa".into()],
         ..Default::default()
     };
     let detail = ExecutionDetail {

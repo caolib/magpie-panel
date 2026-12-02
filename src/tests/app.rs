@@ -87,6 +87,18 @@ fn account_ids_show_only_for_opted_in_multi_account_providers() {
 }
 
 #[test]
+fn the_account_toggle_also_hides_the_key_name_suffix() {
+    let mut app = app_with(vec![row(
+        r#"{"t":"2026-10-20T09:00:00Z","provider":"any","providerName":"AY","providerKeyName":"lao"}"#,
+        "a1",
+    )]);
+    assert_eq!(app.rows[0].provider_label().as_deref(), Some("AY"));
+    app.config.account_providers = vec!["any".into()];
+    app.rebuild();
+    assert_eq!(app.rows[0].provider_label().as_deref(), Some("AY-lao"));
+}
+
+#[test]
 fn the_row_limit_caps_what_is_shown() {
     let mut app = app_with(
         (0..5)
@@ -200,6 +212,19 @@ fn live_first_still_respects_query_status_and_hidden_providers() {
     app.query_draft = "missing".into();
     app.apply_query();
     assert!(app.rows.is_empty());
+}
+
+#[test]
+fn web_search_requests_stay_out_of_the_table() {
+    let app = app_with(vec![
+        row(r#"{"t":"2026-10-20T12:00:00Z","model":"m"}"#, "a1"),
+        row(
+            r#"{"t":"2026-10-20T12:01:00Z","kind":"web_search","req":"MiniMax Code"}"#,
+            "a1",
+        ),
+    ]);
+    assert_eq!(app.rows.len(), 1);
+    assert_eq!(app.rows[0].model, "m");
 }
 
 #[test]

@@ -237,6 +237,9 @@ impl App {
             })
             .collect();
 
+        // Web-search calls have no model and are not inference requests.
+        rows.retain(|row| !row.is_search());
+
         let hidden = &self.config.hidden_providers;
         if !hidden.is_empty() {
             rows.retain(|row| {

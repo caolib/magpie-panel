@@ -68,6 +68,13 @@ fn the_stream_column_follows_the_status_dot() {
     assert_eq!(cell.color(&streamed, &v, &[], &[]), theme::TEXT);
     assert_eq!(cell.text(&plain, 0), "流");
     assert_eq!(cell.color(&plain, &v, &[], &[]), theme::TEXT_DIM);
+
+    // A failed row without a first-token timing may or may not have been
+    // streamed, so it stays blank rather than claiming either answer.
+    let failed = row(r#"{"model":"a","status":500,"err":"boom"}"#);
+    assert_eq!(cell.text(&failed, 0), "");
+    let unknown = [failed];
+    assert!(!fields(&unknown, &[]).contains(&DisplayField::Stream));
 }
 
 #[test]

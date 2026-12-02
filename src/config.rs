@@ -980,7 +980,9 @@ fn clear_stored_in(dir: &Path) {
 /// Smallest window the panel allows, in device pixels.
 pub fn min_window_size(scale: f32) -> (i32, i32) {
     (
-        crate::ui::layout::device_px(320, scale),
+        // Never narrower than the header's controls, so the auto-fit can
+        // shrink to the table's columns without leaving a blank strip.
+        crate::ui::layout::device_px(crate::ui::panel::MIN_LOGICAL_WIDTH as i32, scale),
         crate::ui::layout::device_px(80, scale),
     )
 }

@@ -35,6 +35,12 @@ const QUERY_BOX_H: f32 = 20.0;
 /// Gap between the caller name and the status text in the header.
 const NAME_GAP: f32 = 8.0;
 
+/// Logical width the header needs so its controls never overlap. The window
+/// also refuses to shrink below it, which keeps the auto-fit from leaving a
+/// blank strip right of the table.
+pub const MIN_LOGICAL_WIDTH: f32 =
+    2.0 + FILTER_BTN_W + 8.0 + QUERY_BOX_W + 6.0 + SETTINGS_W + crate::ui::layout::PAD * 2.0;
+
 /// Chip order on the header, left to right.
 pub(crate) const FILTERS: [Filter; 5] = [
     Filter::All,
@@ -252,8 +258,7 @@ fn header_slots(total: f32, status_w: f32, gap: f32) -> (f32, f32) {
 
 /// Width the header's controls need so nothing overlaps.
 pub fn header_min_width(m: Metrics) -> f32 {
-    let s = m.scale;
-    (2.0 + FILTER_BTN_W + 8.0 + QUERY_BOX_W + 6.0 + SETTINGS_W) * s + m.pad() * 2.0
+    MIN_LOGICAL_WIDTH * m.scale
 }
 
 /// One-pixel outline so the panel separates from whatever is behind it.
