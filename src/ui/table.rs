@@ -381,8 +381,12 @@ fn column_widths(
                 }
                 if cell_logo(row, column).is_some() {
                     // The mark and its gap are part of the cell's width, so
-                    // the text keeps its own breathing room.
-                    cell += (theme::ICON_SIZE + theme::ICON_GAP) * scale;
+                    // the text keeps its own breathing room. An icon-only cell
+                    // (an agent alias that maps to an empty name) needs no gap.
+                    cell += theme::ICON_SIZE * scale;
+                    if !text.is_empty() {
+                        cell += theme::ICON_GAP * scale;
+                    }
                 }
                 width = width.max(cell);
             }
@@ -469,12 +473,20 @@ pub(super) fn draw(
         let mut x = rect.x;
         for (column, width) in columns.iter().zip(&widths) {
             let logo = cell_logo(row, column);
+            let text = column.text(row, v.now);
+            // An icon-only cell does not reserve the gap that separates the
+            // mark from text, matching `column_widths`.
             let icon_advance = if logo.is_some() {
-                (theme::ICON_SIZE + theme::ICON_GAP) * m.scale
+                (theme::ICON_SIZE
+                    + if text.is_empty() {
+                        0.0
+                    } else {
+                        theme::ICON_GAP
+                    })
+                    * m.scale
             } else {
                 0.0
             };
-            let text = column.text(row, v.now);
             let text = if *column == Column::Field(DisplayField::Provider) {
                 let room = (cell_text_width(*width, m.scale) - icon_advance).max(0.0);
                 ellipsize(&text, room, |s| p.dual_measure(&fonts.small, s))
@@ -487,7 +499,14 @@ pub(super) fn draw(
                 // Whole device pixels for the square and the picture inside it:
                 // a fractional offset makes the mark sit a pixel off centre.
                 let side = (theme::ICON_SIZE * m.scale).round();
-                let left = text_x.round();
+                // An icon-only cell (an agent alias mapped to an empty name)
+                // sits centred in the column, so a wider text row does not
+                // leave all the slack on one side.
+                let left = if text.is_empty() {
+                    (x + (width - side) / 2.0).round()
+                } else {
+                    text_x.round()
+                };
                 let top = (rect.y + (rect.h - side) / 2.0).round();
                 if let Some(fill) = logo.bg {
                     p.round_rect(

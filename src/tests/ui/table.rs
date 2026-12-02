@@ -736,7 +736,7 @@ fn provider_and_agent_mappings_supply_their_icons() {
     config.upsert_alias_with_logo(AliasKind::Provider, "anthropic", "", r"C:\icons\a.png", "");
     config.upsert_alias_with_logo(
         AliasKind::Agent,
-        "claude",
+        "claude code",
         "",
         r"C:\icons\cc.png",
         "#000000",
@@ -753,6 +753,13 @@ fn provider_and_agent_mappings_supply_their_icons() {
     let agent_logo = rows[0].agent_logo.as_ref().expect("agent icon");
     assert_eq!(agent_logo.source, r"C:\icons\cc.png");
     assert_eq!(agent_logo.bg, Some(0xFF00_0000));
+
+    // The mapping also strips the name, so the cell is icon-only: it reserves
+    // the mark but not the gap that would separate it from text.
+    let widths = column_widths(&rows, &[Column::Field(DisplayField::Agent)], 0, 1.0, |s| {
+        s.chars().count() as f32
+    });
+    assert_eq!(widths[0], theme::ICON_SIZE + CELL_HPAD * 2.0);
 
     // Against a default config neither name wears a mark.
     let plain = [row(
