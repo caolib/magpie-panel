@@ -581,6 +581,10 @@ pub struct ActiveRequest {
     /// of `/concurrency`.
     #[serde(skip)]
     pub trace_attempts: i64,
+    /// The model the current attempt actually selected; `model` above is what
+    /// the client asked for and may be a routing group.
+    #[serde(skip)]
+    pub trace_model: Option<String>,
     #[serde(skip)]
     pub trace_status: Option<i64>,
     #[serde(skip)]
@@ -864,7 +868,12 @@ impl Row {
     /// A request still in flight. The concurrency feed carries no tokens or
     /// cost, so those stay at zero.
     pub fn from_active(active: &ActiveRequest) -> Self {
-        let model = non_empty(active.model.as_deref()).unwrap_or_default();
+        let requested_model = non_empty(active.model.as_deref()).unwrap_or_default();
+        // The feed's model is the requested name (often a routing group). The
+        // trace's current attempt names the model actually selected, the same
+        // field a finished usage row reports as `model`.
+        let model =
+            non_empty(active.trace_model.as_deref()).unwrap_or_else(|| requested_model.clone());
         let provider_id = non_empty(active.trace_provider.as_deref())
             .or_else(|| non_empty(active.provider.as_deref()));
         let provider =
@@ -872,7 +881,8 @@ impl Row {
         let id = match (active.route, active.id) {
             (Some(route), _) => format!("live:{route}"),
             (None, Some(id)) => format!("live:{id}"),
-            (None, None) => format!("live:{}", model),
+            // Keyed on the requested name so enrichment cannot churn the id.
+            (None, None) => format!("live:{requested_model}"),
         };
         Row {
             id,
@@ -887,7 +897,7 @@ impl Row {
             logo: None,
             provider_logo: None,
             agent_logo: None,
-            requested_model: model.clone(),
+            requested_model,
             model,
             served_model: None,
             kind: non_empty(active.trace_kind.as_deref()),

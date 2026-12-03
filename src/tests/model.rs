@@ -297,6 +297,22 @@ fn active_requests_are_live_and_carry_the_client_model() {
 }
 
 #[test]
+fn live_rows_show_the_selected_model_but_keep_the_requested_one() {
+    let active = ActiveRequest {
+        model: Some("group/gpt-5".into()),
+        trace_model: Some("gpt-5.2-2026".into()),
+        ..Default::default()
+    };
+    let row = Row::from_active(&active);
+    assert_eq!(row.requested_model, "group/gpt-5");
+    assert_eq!(row.model, "gpt-5.2-2026");
+    assert_eq!(row.display_model(), "gpt-5.2-2026");
+    // Without a route id the row key stays on the requested name, so trace
+    // enrichment arriving later cannot change it.
+    assert_eq!(row.id, "live:group/gpt-5");
+}
+
+#[test]
 fn active_requests_preserve_effort_and_tolerate_older_feeds() {
     for (effort, expected) in [
         ("high", Some("high")),

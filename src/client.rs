@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use tracing::warn;
 
 use crate::model::{
-    ActiveRequest, Attempt, Concurrency, DetailSource, ExecutionDetail, LiveTracePage, Row,
-    TracePage, UsagePage, UsageRecord, history_anchor,
+    ActiveRequest, Attempt, Concurrency, DetailSource, ExecutionDetail, LiveTracePage,
+    RouteCandidate, Row, TracePage, UsagePage, UsageRecord, history_anchor,
 };
 
 const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
@@ -259,6 +259,14 @@ fn is_loopback(endpoint: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// The single non-empty value every entry agrees on, or `None` when they
+/// disagree or say nothing.
+fn unique_value<'a>(values: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut values = values.map(str::trim).filter(|value| !value.is_empty());
+    let first = values.next()?;
+    values.all(|value| value == first).then_some(first)
+}
+
 /// No extra read for remote gateways, empty feeds or requests without a
 /// verifiable route identity.
 fn load_live_metadata(
@@ -280,6 +288,7 @@ fn load_live_metadata(
     let Ok(page) = trace() else { return };
     for request in active.iter_mut().filter(|r| can_enrich(r)) {
         request.trace_attempts = 0;
+        request.trace_model = None;
         request.trace_status = None;
         request.trace_error = None;
         request.trace_fail = None;
@@ -311,45 +320,62 @@ fn load_live_metadata(
                 .map(str::trim)
                 .filter(|kind| !kind.is_empty())
                 .map(str::to_string);
-            // The feed's provider is only the initial route. Candidate order
-            // is not execution order; the last try identifies the actual
-            // provider. Candidate ids repeat across models, so narrow by the
-            // try's model first and fall back to the id alone.
+            // The feed's provider and model are only the initial route.
+            // Candidate order is not execution order; the last try names the
+            // attempt that is actually running. Candidate ids repeat across
+            // models and accounts, so narrow by the try's model first and keep
+            // only fields every remaining candidate agrees on: a shared id can
+            // still identify one provider while its account differs.
             if let Some(attempt) = route.tries.last().filter(|t| !t.id.trim().is_empty()) {
                 let attempt_model = attempt
                     .model
                     .as_deref()
                     .map(str::trim)
                     .filter(|model| !model.is_empty());
-                let unique = |by_model: bool| {
-                    let mut candidates = route.order.iter().filter(|c| {
-                        c.id == attempt.id
-                            && (!by_model
-                                || attempt_model.is_none_or(|model| {
-                                    c.model.as_deref().map(str::trim) == Some(model)
-                                }))
-                    });
-                    let candidate = candidates.next()?;
-                    candidates.next().is_none().then_some(candidate)
-                };
-                let candidate = if attempt_model.is_some() {
-                    unique(true).or_else(|| unique(false))
+                let by_id: Vec<&RouteCandidate> =
+                    route.order.iter().filter(|c| c.id == attempt.id).collect();
+                let by_model: Vec<&RouteCandidate> = by_id
+                    .iter()
+                    .copied()
+                    .filter(|c| {
+                        attempt_model
+                            .is_none_or(|model| c.model.as_deref().map(str::trim) == Some(model))
+                    })
+                    .collect();
+                let candidates = if attempt_model.is_some() && !by_model.is_empty() {
+                    by_model
                 } else {
-                    unique(false)
+                    by_id
                 };
-                if let Some(candidate) = candidate
-                    && let Some(provider) = candidate
-                        .provider
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty())
+                // The try names the selected model; candidates fill it in only
+                // when the try omitted it and they all name the same one.
+                request.trace_model = attempt_model.map(str::to_string).or_else(|| {
+                    unique_value(candidates.iter().filter_map(|c| c.model.as_deref()))
+                        .map(str::to_string)
+                });
+                if let Some(provider) =
+                    unique_value(candidates.iter().filter_map(|c| c.provider.as_deref()))
                 {
                     request.trace_provider = Some(provider.to_string());
-                    request.trace_provider_name = candidate.name.clone();
-                    match candidate.kind.as_deref() {
-                        Some("account") => request.trace_provider_account = candidate.who.clone(),
-                        Some("key") => request.trace_provider_key = candidate.who.clone(),
-                        _ => {}
+                    request.trace_provider_name =
+                        unique_value(candidates.iter().filter_map(|c| c.name.as_deref()))
+                            .map(str::to_string);
+                    // Account and key labels need every candidate to agree;
+                    // one provider can serve through several accounts.
+                    let labels: Vec<_> = candidates
+                        .iter()
+                        .map(|c| (c.kind.as_deref(), c.who.as_deref()))
+                        .collect();
+                    if !labels.is_empty() && labels.iter().all(|label| *label == labels[0]) {
+                        match labels[0] {
+                            (Some("account"), Some(who)) => {
+                                request.trace_provider_account = Some(who.to_string())
+                            }
+                            (Some("key"), Some(who)) => {
+                                request.trace_provider_key = Some(who.to_string())
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -681,6 +707,54 @@ mod tests {
         let row = Row::from_active(&active[0]);
         assert_eq!(row.provider_id.as_deref(), Some("workbuddy-ai"));
         assert_eq!(row.provider.as_deref(), Some("WorkBuddy AI"));
+    }
+
+    #[test]
+    fn live_model_comes_from_the_current_attempt_not_the_routing_group() {
+        let mut page = provider_trace();
+        page["routes"][0]["order"] = serde_json::json!([
+            {"id":"workbuddy","provider":"workbuddy","name":"WorkBuddy","model":"wb-model"},
+            {"id":"trae-account","provider":"trae-cn","name":"Trae CN","kind":"account","who":"a","model":"trae-model"}
+        ]);
+        page["routes"][0]["tries"] = serde_json::json!([
+            {"id":"workbuddy","model":"wb-model","done":true,"status":429},
+            {"id":"trae-account","model":"trae-model","done":false}
+        ]);
+        let mut request = live_request();
+        request.model = Some("group/m".into());
+        request.provider = Some("workbuddy".into());
+        page["routes"][0]["model"] = serde_json::json!("group/m");
+        let mut active = vec![request];
+        load_live_metadata("http://localhost:3425", &mut active, || {
+            Ok(serde_json::from_value(page).unwrap())
+        });
+        let row = Row::from_active(&active[0]);
+        assert_eq!(row.requested_model, "group/m");
+        assert_eq!(row.model, "trae-model");
+        assert_eq!(row.display_model(), "trae-model");
+        assert_eq!(row.provider_id.as_deref(), Some("trae-cn"));
+        assert_eq!(row.provider_account.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn live_provider_survives_shared_account_ids_but_leaves_the_account_unknown() {
+        let mut page = provider_trace();
+        page["routes"][0]["order"] = serde_json::json!([
+            {"id":"acct","provider":"workbuddy-ai","name":"WorkBuddy AI","kind":"account","who":"a","model":"m"},
+            {"id":"acct","provider":"workbuddy-ai","name":"WorkBuddy AI","kind":"account","who":"b","model":"m"}
+        ]);
+        page["routes"][0]["tries"] = serde_json::json!([{"id":"acct","model":"m","done":false}]);
+        let mut request = live_request();
+        request.provider = Some("initial".into());
+        let mut active = vec![request];
+        load_live_metadata("http://localhost:3425", &mut active, || {
+            Ok(serde_json::from_value(page).unwrap())
+        });
+        let row = Row::from_active(&active[0]);
+        assert_eq!(row.provider_id.as_deref(), Some("workbuddy-ai"));
+        assert_eq!(row.provider.as_deref(), Some("WorkBuddy AI"));
+        assert!(row.provider_account.is_none());
+        assert!(row.provider_key.is_none());
     }
 
     #[test]
