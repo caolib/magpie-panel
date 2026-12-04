@@ -353,6 +353,40 @@ fn a_compaction_row_swaps_the_status_dot_for_a_triangle() {
 }
 
 #[test]
+fn a_reply_naming_another_model_turns_the_status_shape_yellow() {
+    let mismatched = row(r#"{"model":"anthropic/claude-sonnet-4","served":"claude-opus-4"}"#);
+    let same = row(r#"{"model":"anthropic/claude-sonnet-4","served":"claude-sonnet-4"}"#);
+    let failed =
+        row(r#"{"model":"anthropic/claude-sonnet-4","served":"claude-opus-4","status":500}"#);
+    let compact = row(r#"{"model":"a","served":"b","kind":"compact"}"#);
+    let rows = [
+        mismatched.clone(),
+        same.clone(),
+        failed.clone(),
+        compact.clone(),
+    ];
+    let v = view(&rows, &[]);
+    let color = |row: &Row| Column::Status.color(row, &v, &[], &[]);
+    assert_eq!(color(&mismatched), theme::YELLOW);
+    assert_eq!(color(&same), theme::GREEN);
+    // The warning outranks the failure red; the triangle changes too.
+    assert_eq!(color(&failed), theme::YELLOW);
+    assert_eq!(color(&compact), theme::YELLOW);
+
+    // The upstream column shows the raw reply string: no short-name stripping
+    // and no display aliases.
+    let raw = row(r#"{"model":"anthropic/claude-sonnet-4","served":"vendor/claude-opus-4"}"#);
+    let mut config = crate::config::Config::default();
+    config.upsert_alias(AliasKind::Model, "claude", "c");
+    let shown = raw.for_display(&config);
+    assert_eq!(shown.model, "c-sonnet-4");
+    assert_eq!(
+        Column::Field(DisplayField::UpstreamModel).text(&shown, 0),
+        "vendor/claude-opus-4"
+    );
+}
+
+#[test]
 fn the_status_column_reserves_the_wider_shape() {
     let plain = [row(r#"{"model":"m"}"#)];
     let columns = [Column::Status];

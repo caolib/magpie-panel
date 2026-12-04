@@ -26,6 +26,17 @@ pub fn short_model_name(model: &str) -> &str {
     }
 }
 
+/// Whether the reply declares a different model than the one Magpie selected.
+/// Compared as short names, trimmed and case-insensitively; an empty side
+/// means there is nothing to compare.
+fn models_differ(selected: &str, served: Option<&str>) -> bool {
+    let selected = short_model_name(selected.trim());
+    let Some(served) = served.map(str::trim).filter(|served| !served.is_empty()) else {
+        return false;
+    };
+    !selected.is_empty() && !selected.eq_ignore_ascii_case(short_model_name(served))
+}
+
 /// One supplier cell: prefer the subscription account, otherwise the upstream
 /// key name, joined to the provider with `-`. These are display labels, never
 /// credentials or provider aliases.
@@ -630,8 +641,12 @@ pub struct Row {
     pub requested_model: String,
     /// The upstream model actually selected (`model`).
     pub model: String,
-    /// The model the reply declared (`served`), when present.
+    /// The model the reply declared (`served`), when present. Never rewritten
+    /// by display aliases, so the table can show what upstream actually said.
     pub served_model: Option<String>,
+    /// The reply declared a different model than the one Magpie selected.
+    /// Decided on the raw short names, so display aliases cannot hide it.
+    pub model_mismatch: bool,
     /// Magpie's raw call kind; `"compact"` marks a context-compaction request.
     pub kind: Option<String>,
     /// Whether the reply was streamed: `Some(true)` when Magpie timed a first
@@ -729,15 +744,13 @@ impl Row {
             .as_deref()
             .and_then(|a| config.alias_logo(crate::config::AliasKind::Agent, a));
         row.fable_input_high &= config.fable_input_alert;
+        row.model_mismatch &= config.model_mismatch_alert;
         row.show_account = self
             .provider_identity()
             .is_some_and(|provider| config.shows_provider_account(provider));
         if !config.model_aliases.is_empty() {
             row.requested_model = display_model_name(&row.requested_model, &config.model_aliases);
             row.model = display_model_name(&row.model, &config.model_aliases);
-            row.served_model = row
-                .served_model
-                .map(|s| display_model_name(&s, &config.model_aliases));
         }
         row.provider = row
             .provider
@@ -788,6 +801,7 @@ impl Row {
             .or_else(|| non_empty(record.model.as_deref()))
             .unwrap_or_default();
         let model = non_empty(record.model.as_deref()).unwrap_or_default();
+        let model_mismatch = models_differ(&model, record.served.as_deref());
         let prompt_tokens = record.input.unwrap_or(0).max(0);
         let fable_input_high =
             model.to_ascii_lowercase().contains("fable") && prompt_tokens > FABLE_INPUT_ALERT;
@@ -815,6 +829,7 @@ impl Row {
             requested_model: requested,
             model,
             served_model: non_empty(record.served.as_deref()),
+            model_mismatch,
             kind: non_empty(record.kind.as_deref()),
             stream: if record.ttft_ms.is_some_and(|ms| ms > 0)
                 || record.first_text_ms.is_some_and(|ms| ms > 0)
@@ -900,6 +915,8 @@ impl Row {
             requested_model,
             model,
             served_model: None,
+            // Live feeds carry no reply-declared model.
+            model_mismatch: false,
             kind: non_empty(active.trace_kind.as_deref()),
             stream: None,
             raw_provider: provider.clone(),

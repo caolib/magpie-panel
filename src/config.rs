@@ -76,6 +76,9 @@ pub struct Config {
     /// Paint a Fable row's model name red when its uncached input (`in`) is
     /// above the alert threshold.
     pub fable_input_alert: bool,
+    /// Paint the status dot yellow when the upstream reply declares a model
+    /// other than the one Magpie selected for the request.
+    pub model_mismatch_alert: bool,
     pub window: WindowState,
 }
 
@@ -185,6 +188,7 @@ impl Default for Config {
             live_first: false,
             auto_group: false,
             fable_input_alert: true,
+            model_mismatch_alert: true,
             window: WindowState::default(),
         }
     }
@@ -285,7 +289,7 @@ pub struct ModelLogo {
 /// Which display name an alias list rewrites.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AliasKind {
-    /// 模型: requested, served and shortened model names.
+    /// 模型: requested and selected model names. The served name stays raw.
     #[default]
     Model,
     /// 供应商: the provider that answered.

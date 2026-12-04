@@ -744,7 +744,7 @@ fn auto_group_permutations_keep_stable_order_and_live_slots() {
 }
 
 #[test]
-fn model_aliases_apply_to_every_model_field() {
+fn model_aliases_apply_to_the_requested_and_selected_names_only() {
     let mut app = app_with(vec![row(
         r#"{"req":"claude-x","model":"anthropic/claude-y","served":"claude-z"}"#,
         "a1",
@@ -758,7 +758,8 @@ fn model_aliases_apply_to_every_model_field() {
     app.rebuild();
     assert_eq!(app.rows[0].requested_model, "c-x");
     assert_eq!(app.rows[0].model, "c-y");
-    assert_eq!(app.rows[0].served_model.as_deref(), Some("c-z"));
+    // The reply-declared name stays raw so it can be audited against upstream.
+    assert_eq!(app.rows[0].served_model.as_deref(), Some("claude-z"));
 }
 
 #[test]

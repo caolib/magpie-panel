@@ -36,6 +36,8 @@ pub enum Action {
     LiveFirst,
     AutoGroup,
     FableInputAlert,
+    /// Yellow status dot when the upstream reply names a different model.
+    ModelMismatchAlert,
     /// The opacity cell, covered by a native edit box that types the number.
     OpacityInput,
     /// Apply what the opacity box holds; unparsable input reverts.
@@ -424,8 +426,19 @@ impl Layout {
             Action::FableInputAlert,
             app.config.fable_input_alert,
         );
+        self.checkbox(
+            Rect {
+                x: 24.0,
+                y: 140.0,
+                w: self.width - 48.0,
+                h: 30.0,
+            },
+            "上游回复的模型与所选模型不一致时状态点变黄",
+            Action::ModelMismatchAlert,
+            app.config.model_mismatch_alert,
+        );
         let fields = app.config.ordered_fields();
-        let mut y = 150.0;
+        let mut y = 186.0;
         for (index, field) in fields.iter().copied().enumerate() {
             self.checkbox(
                 Rect {

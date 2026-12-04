@@ -818,3 +818,19 @@ fn the_fable_input_alert_defaults_on_and_remembers_being_switched_off() {
     let back: Config = serde_json::from_value(json).unwrap();
     assert!(!back.fable_input_alert);
 }
+
+#[test]
+fn the_model_mismatch_alert_defaults_on_and_remembers_being_switched_off() {
+    assert!(Config::default().model_mismatch_alert);
+    let existing: Config = serde_json::from_str(r#"{"rowLimit":5}"#).unwrap();
+    assert!(existing.model_mismatch_alert);
+
+    let off = Config {
+        model_mismatch_alert: false,
+        ..Config::default()
+    };
+    let json = serde_json::to_value(&off).unwrap();
+    assert_eq!(json["modelMismatchAlert"], false);
+    let back: Config = serde_json::from_value(json).unwrap();
+    assert!(!back.model_mismatch_alert);
+}

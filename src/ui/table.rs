@@ -110,11 +110,7 @@ impl Column {
             Column::Field(field) => match field {
                 DisplayField::Stream => row.stream.map(|_| STREAM_MARK.to_string()),
                 DisplayField::Model => Some(row.display_model()),
-                DisplayField::UpstreamModel => row
-                    .served_model
-                    .as_deref()
-                    .map(model::short_model_name)
-                    .map(str::to_string),
+                DisplayField::UpstreamModel => row.served_model.clone(),
                 DisplayField::Protocol => protocol_text(row),
                 DisplayField::Agent => text(row.agent.as_deref()),
                 DisplayField::Provider => row.provider_label(),
@@ -166,6 +162,9 @@ impl Column {
             return theme::status_color(row.status);
         }
         match self {
+            // The mismatch warning outranks the failure colour, so a failed
+            // request that also got a different model back still shows yellow.
+            Column::Status if row.model_mismatch => theme::YELLOW,
             Column::Status => theme::status_color(row.status),
             Column::Field(field) => match field {
                 DisplayField::Stream if row.stream == Some(true) => model_color(row, models),
