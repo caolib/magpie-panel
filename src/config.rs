@@ -347,7 +347,14 @@ pub enum DisplayField {
     Retry,
     /// 费用: estimated cost in USD.
     Cost,
-    /// 耗时: total latency and time to first token.
+    /// 首字: time to first token.
+    FirstToken,
+    /// 总时间: total latency. Always shown right after `FirstToken` when both
+    /// are on; the pair shares one position in the column order.
+    TotalTime,
+    /// Legacy: the two latency readings used to share one column. Accepted
+    /// when an older config lists it; loading splits it into `FirstToken` and
+    /// `TotalTime` in place.
     Latency,
     /// 补全: completion tokens, with the reasoning share called out.
     Completion,
@@ -364,8 +371,9 @@ pub enum DisplayField {
 }
 
 impl DisplayField {
-    /// Every configurable column, in default order.
-    pub const ALL: [DisplayField; 18] = [
+    /// Every configurable column, in default order. The legacy `Latency`
+    /// column is absent: it only exists to read older configs.
+    pub const ALL: [DisplayField; 19] = [
         DisplayField::Stream,
         DisplayField::Model,
         DisplayField::UpstreamModel,
@@ -378,13 +386,23 @@ impl DisplayField {
         DisplayField::Speed,
         DisplayField::Retry,
         DisplayField::Cost,
-        DisplayField::Latency,
+        DisplayField::FirstToken,
+        DisplayField::TotalTime,
         DisplayField::Completion,
         DisplayField::Source,
         DisplayField::Error,
         DisplayField::Account,
         DisplayField::CreatedAt,
     ];
+
+    /// The two latency columns. They share one position and always appear in
+    /// this order: first token, then total time.
+    pub const LATENCY_PAIR: [DisplayField; 2] = [DisplayField::FirstToken, DisplayField::TotalTime];
+
+    /// Whether the column is one half of the split latency pair.
+    pub fn is_latency_half(self) -> bool {
+        matches!(self, DisplayField::FirstToken | DisplayField::TotalTime)
+    }
 
     /// Name shown on the settings checkbox.
     pub fn label(self) -> &'static str {
@@ -402,6 +420,8 @@ impl DisplayField {
             DisplayField::Speed => "速度 · tps",
             DisplayField::Retry => "重试次数",
             DisplayField::Cost => "估算费用",
+            DisplayField::FirstToken => "首字",
+            DisplayField::TotalTime => "总时间",
             DisplayField::Latency => "耗时 · [首字|总]",
             DisplayField::Completion => "补全 · 输出词元",
             DisplayField::Source => "来源 · 入口与主机",
@@ -422,6 +442,28 @@ where
         .into_iter()
         .filter_map(|name| serde_json::from_value(serde_json::Value::String(name)).ok())
         .collect())
+}
+
+/// Split the legacy merged latency column into its two halves in place, so a
+/// saved position carries over to the pair.
+fn expand_legacy_latency(fields: &mut Vec<DisplayField>) {
+    if !fields.contains(&DisplayField::Latency) {
+        return;
+    }
+    let mut expanded = Vec::with_capacity(fields.len() + 1);
+    for field in fields.drain(..) {
+        let parts = if field == DisplayField::Latency {
+            &DisplayField::LATENCY_PAIR[..]
+        } else {
+            std::slice::from_ref(&field)
+        };
+        for part in parts {
+            if !expanded.contains(part) {
+                expanded.push(*part);
+            }
+        }
+    }
+    *fields = expanded;
 }
 
 /// What is written to the encrypted blob: one gateway key per connection.
@@ -582,6 +624,12 @@ impl Config {
                     if !config.field_order.contains(&DisplayField::Stream) {
                         config.field_order.insert(0, DisplayField::Stream);
                     }
+                    // A config written before the latency split has one
+                    // merged column; split it in place so both halves keep
+                    // the old position, and carry a hidden merged column over
+                    // to both halves.
+                    expand_legacy_latency(&mut config.field_order);
+                    expand_legacy_latency(&mut config.hidden_fields);
                     config.field_order = config.ordered_fields();
                     (config, ConfigLoadStatus::Ok)
                 }
@@ -824,27 +872,75 @@ impl Config {
                 fields.push(*field);
             }
         }
+        Self::pair_latency_halves(&mut fields);
         fields
     }
 
-    /// Move one column a single step, including when it is hidden.
+    /// The latency halves share one slot: keep them adjacent, first token
+    /// before total time, wherever the saved order put either one.
+    fn pair_latency_halves(fields: &mut Vec<DisplayField>) {
+        let Some(position) = fields.iter().position(|field| field.is_latency_half()) else {
+            return;
+        };
+        let slot = fields[..position]
+            .iter()
+            .filter(|field| !field.is_latency_half())
+            .count();
+        fields.retain(|field| !field.is_latency_half());
+        fields.insert(slot, DisplayField::FirstToken);
+        fields.insert(slot + 1, DisplayField::TotalTime);
+    }
+
+    /// Columns as movable slots; the two latency halves share one slot.
+    fn field_slots(&self) -> Vec<Vec<DisplayField>> {
+        let mut slots: Vec<Vec<DisplayField>> = Vec::new();
+        for field in self.ordered_fields() {
+            let joins = slots
+                .last()
+                .is_some_and(|slot| field.is_latency_half() && slot[0].is_latency_half());
+            if joins {
+                slots.last_mut().expect("just checked").push(field);
+            } else {
+                slots.push(vec![field]);
+            }
+        }
+        slots
+    }
+
+    /// Move one column a single step, including when it is hidden. The two
+    /// latency halves move together, and a neighbour crossing them crosses
+    /// the whole pair, so the pair never gets split.
     pub fn move_field(&mut self, field: DisplayField, offset: isize) -> bool {
         if !matches!(offset, -1 | 1) {
             return false;
         }
-        let mut fields = self.ordered_fields();
-        let Some(index) = fields.iter().position(|f| *f == field) else {
+        let mut slots = self.field_slots();
+        let Some(index) = slots.iter().position(|slot| slot.contains(&field)) else {
             return false;
         };
         let Some(target) = index
             .checked_add_signed(offset)
-            .filter(|i| *i < fields.len())
+            .filter(|target| *target < slots.len())
         else {
             return false;
         };
-        fields.swap(index, target);
-        self.field_order = fields;
+        slots.swap(index, target);
+        self.field_order = slots.into_iter().flatten().collect();
         true
+    }
+
+    /// Whether moving this column one step would change the order. Either
+    /// latency half stands for the pair.
+    pub fn can_move_field(&self, field: DisplayField, offset: isize) -> bool {
+        if !matches!(offset, -1 | 1) {
+            return false;
+        }
+        let slots = self.field_slots();
+        slots
+            .iter()
+            .position(|slot| slot.contains(&field))
+            .and_then(|index| index.checked_add_signed(offset))
+            .is_some_and(|target| target < slots.len())
     }
 
     pub fn reset_field_order(&mut self) {

@@ -452,7 +452,32 @@ impl Layout {
         );
         let fields = app.config.ordered_fields();
         let mut y = 222.0;
-        for (index, field) in fields.iter().copied().enumerate() {
+        let mut index = 0;
+        while index < fields.len() {
+            let field = fields[index];
+            if field.is_latency_half() {
+                // The two halves share one row: each keeps its own visibility
+                // box, but one move control reorders the pair.
+                let gap = 12.0;
+                let width = (self.width - 192.0 - gap) / 2.0;
+                for (slot, half) in DisplayField::LATENCY_PAIR.into_iter().enumerate() {
+                    self.checkbox(
+                        Rect {
+                            x: 24.0 + slot as f32 * (width + gap),
+                            y,
+                            w: width,
+                            h: 30.0,
+                        },
+                        half.label(),
+                        Action::Field(half),
+                        app.config.shows(half),
+                    );
+                }
+                self.move_field_buttons(app, DisplayField::FirstToken, y);
+                y += 36.0;
+                index += DisplayField::LATENCY_PAIR.len();
+                continue;
+            }
             self.checkbox(
                 Rect {
                     x: 24.0,
@@ -464,31 +489,37 @@ impl Layout {
                 Action::Field(field),
                 app.config.shows(field),
             );
-            for (offset, label, x) in [
-                (-1, "上移", self.width - 160.0),
-                (1, "下移", self.width - 88.0),
-            ] {
-                let action = Action::MoveField(field, offset);
-                if (offset == -1 && index == 0) || (offset == 1 && index + 1 == fields.len()) {
-                    self.disabled.push(action.clone());
-                }
-                self.button(
-                    Rect {
-                        x,
-                        y,
-                        w: 64.0,
-                        h: 30.0,
-                    },
-                    label,
-                    action,
-                    false,
-                    false,
-                    true,
-                );
-            }
+            self.move_field_buttons(app, field, y);
             y += 36.0;
+            index += 1;
         }
         self.content_height = y;
+    }
+
+    /// One column's up/down pair, disabled at the ends of the order.
+    fn move_field_buttons(&mut self, app: &App, field: DisplayField, y: f32) {
+        for (offset, label, x) in [
+            (-1, "上移", self.width - 160.0),
+            (1, "下移", self.width - 88.0),
+        ] {
+            let action = Action::MoveField(field, offset);
+            if !app.config.can_move_field(field, offset) {
+                self.disabled.push(action.clone());
+            }
+            self.button(
+                Rect {
+                    x,
+                    y,
+                    w: 64.0,
+                    h: 30.0,
+                },
+                label,
+                action,
+                false,
+                false,
+                true,
+            );
+        }
     }
 
     fn accounts(&mut self, app: &App) {

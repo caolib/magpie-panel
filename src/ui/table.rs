@@ -133,7 +133,10 @@ impl Column {
                 DisplayField::Speed => speed_text(row),
                 DisplayField::Retry => retry_text(row),
                 DisplayField::Cost => row.total_cost.map(fmt::cost),
-                DisplayField::Latency => fmt::latency(row.latency_ms, row.first_token_ms),
+                DisplayField::FirstToken => fmt::first_token(row.latency_ms, row.first_token_ms),
+                DisplayField::TotalTime => fmt::total_latency(row.latency_ms, row.first_token_ms),
+                // Legacy merged column: never part of the table.
+                DisplayField::Latency => None,
                 DisplayField::Completion => completion_text(row),
                 DisplayField::Source => source_text(row),
                 DisplayField::Error => error_code(row),
@@ -196,7 +199,9 @@ impl Column {
                 },
                 DisplayField::Retry => theme::RED,
                 DisplayField::Cost => theme::YELLOW,
-                DisplayField::Latency => latency_color(row),
+                DisplayField::FirstToken => latency_color(row.first_token_ms),
+                DisplayField::TotalTime => latency_color(row.latency_ms),
+                DisplayField::Latency => theme::TEXT_DIM,
                 DisplayField::Completion => theme::TEXT_DIM,
                 DisplayField::Source => theme::TEXT_FAINT,
                 DisplayField::Error if is_cancelled(row) => theme::TEXT_FAINT,
@@ -234,11 +239,10 @@ fn model_color(row: &Row, models: &[(panel::ModelColorKey<'_>, u32)]) -> u32 {
         .unwrap_or(theme::TEXT)
 }
 
-/// The whole latency cell takes one colour, keyed on the first-token reading:
-/// that is the wait an operator feels. A request still in flight has no first
-/// token yet, so its running total stands in.
-fn latency_color(row: &Row) -> u32 {
-    let ms = row.first_token_ms.or(row.latency_ms).unwrap_or(0);
+/// Each latency half is judged by its own reading: the first-token wait and
+/// the total wait each cross the slow/critical thresholds separately.
+fn latency_color(ms: Option<i64>) -> u32 {
+    let ms = ms.unwrap_or(0);
     if ms >= LATENCY_CRITICAL_MS {
         theme::RED
     } else if ms >= LATENCY_SLOW_MS {

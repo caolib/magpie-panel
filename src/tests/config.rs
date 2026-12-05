@@ -230,7 +230,8 @@ fn initial_columns_show_exactly_the_requested_fields() {
         DisplayField::Cache,
         DisplayField::Speed,
         DisplayField::Retry,
-        DisplayField::Latency,
+        DisplayField::FirstToken,
+        DisplayField::TotalTime,
         DisplayField::Error,
         DisplayField::CreatedAt,
     ];
@@ -681,6 +682,74 @@ fn columns_move_one_step_without_changing_visibility() {
 }
 
 #[test]
+fn the_latency_halves_stay_adjacent_in_first_token_then_total_order() {
+    let mut config = Config {
+        // A saved order that reverses the pair is normalised back.
+        field_order: DisplayField::ALL
+            .into_iter()
+            .map(|field| match field {
+                DisplayField::FirstToken => DisplayField::TotalTime,
+                DisplayField::TotalTime => DisplayField::FirstToken,
+                other => other,
+            })
+            .collect(),
+        ..Config::default()
+    };
+    let ordered = config.ordered_fields();
+    let first = ordered
+        .iter()
+        .position(|field| *field == DisplayField::FirstToken)
+        .expect("first-token column");
+    assert_eq!(ordered[first + 1], DisplayField::TotalTime);
+    assert_eq!(ordered.len(), DisplayField::ALL.len());
+
+    // The halves are hidden independently.
+    config.toggle_field(DisplayField::FirstToken);
+    assert!(!config.shows(DisplayField::FirstToken));
+    assert!(config.shows(DisplayField::TotalTime));
+    config.toggle_field(DisplayField::FirstToken);
+
+    // Either half moves the pair as one slot, across its neighbours.
+    let before = config.ordered_fields();
+    let pair = before
+        .iter()
+        .position(|field| *field == DisplayField::FirstToken)
+        .unwrap();
+    assert!(config.move_field(DisplayField::TotalTime, -1));
+    let moved = config.ordered_fields();
+    assert_eq!(moved[pair - 1], DisplayField::FirstToken);
+    assert_eq!(moved[pair], DisplayField::TotalTime);
+    assert_eq!(moved[pair + 1], before[pair - 1]);
+    assert!(config.move_field(DisplayField::FirstToken, 1));
+    assert_eq!(config.ordered_fields(), before);
+}
+
+#[test]
+fn a_legacy_latency_column_splits_in_place_on_load() {
+    let mut order = DisplayField::ALL.to_vec();
+    let slot = order
+        .iter()
+        .position(|field| *field == DisplayField::FirstToken)
+        .unwrap();
+    order.splice(
+        slot..slot + DisplayField::LATENCY_PAIR.len(),
+        [DisplayField::Latency],
+    );
+    expand_legacy_latency(&mut order);
+    assert_eq!(order.len(), DisplayField::ALL.len());
+    assert!(!order.contains(&DisplayField::Latency));
+    assert_eq!(
+        &order[slot..slot + DisplayField::LATENCY_PAIR.len()],
+        DisplayField::LATENCY_PAIR
+    );
+
+    // A merged column hidden in the old config keeps both halves hidden.
+    let mut hidden = vec![DisplayField::Latency];
+    expand_legacy_latency(&mut hidden);
+    assert_eq!(hidden, DisplayField::LATENCY_PAIR.to_vec());
+}
+
+#[test]
 fn moving_past_column_boundaries_or_by_invalid_offsets_is_a_noop() {
     let mut config = Config::default();
     for (field, offset) in [
@@ -725,6 +794,8 @@ fn display_field_labels_use_the_requested_names() {
         (DisplayField::Agent, "agent"),
         (DisplayField::Tokens, "词元"),
         (DisplayField::Cache, "缓存命中率"),
+        (DisplayField::FirstToken, "首字"),
+        (DisplayField::TotalTime, "总时间"),
         (DisplayField::Cost, "估算费用"),
     ] {
         assert_eq!(field.label(), expected);
@@ -733,7 +804,7 @@ fn display_field_labels_use_the_requested_names() {
 
 #[test]
 fn every_display_field_has_a_label_and_a_stable_order() {
-    assert_eq!(DisplayField::ALL.len(), 18);
+    assert_eq!(DisplayField::ALL.len(), 19);
     for field in DisplayField::ALL {
         assert!(!field.label().is_empty());
     }

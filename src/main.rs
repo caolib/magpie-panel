@@ -266,6 +266,13 @@ struct State {
     /// Whether a mouse drag inside the sign-in form is in progress, i.e. the
     /// button went down on a field and has not been released yet.
     login_drag: bool,
+    /// A click on a yellow mismatch dot while the upstream-model column is
+    /// hidden shows that column for a moment; it hides again once the panel
+    /// loses attention.
+    peek_upstream: bool,
+    /// Foreground window when the peek started. A no-activate panel never
+    /// receives `WM_ACTIVATE`, so this is how a switch to another app is seen.
+    peek_foreground: HWND,
     /// Draw scale (monitor physical density × `config.fontSize` / 12.5) the
     /// `fonts` were built for. Tracked so a monitor change can tell how much
     /// to grow the window: the panel's size is the same in logical units on
@@ -374,7 +381,7 @@ fn hit_test(m: Metrics, x: f32, y: f32) -> isize {
             panel::settings_button(m).contains(x, y)
                 || panel::query_box_rect(m).contains(x, y)
                 || (!view.pinned && panel::filter_button(m, &view).contains(x, y))
-                || panel::hit_error_row(m, &view, x, y).is_some()
+                || panel::hit_action_row(m, &view, x, y).is_some()
         }
     })
     .unwrap_or(false);
@@ -602,6 +609,8 @@ fn main() {
             settings_login: None,
             activatable,
             login_drag: false,
+            peek_upstream: false,
+            peek_foreground: HWND::default(),
             scale: 1.0,
         };
         STATE.with(|s| *s.borrow_mut() = Some(state));
@@ -997,6 +1006,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
             return LRESULT(hit_test(m, x, y));
         }
+        WM_NCLBUTTONDOWN => {
+            // A press on one of the synthesised drag handles (the header, the
+            // empty space, a row without a click) never reaches
+            // `WM_LBUTTONDOWN`, so the temporary upstream column ends here.
+            let peeked = State::with(|s| {
+                if s.app.is_login() || !s.peek_upstream {
+                    return false;
+                }
+                s.peek_upstream = false;
+                true
+            })
+            .unwrap_or(false);
+            if peeked {
+                invalidate(hwnd);
+            }
+            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+        }
         WM_SETCURSOR => {
             let mut cursor = POINT::default();
             let mut rc = RECT::default();
@@ -1250,6 +1276,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     return false;
                 }
                 s.app.query_editing = false;
+                // The temporary upstream-model column follows the panel's
+                // attention: without activation it goes back into hiding.
+                s.peek_upstream = false;
                 true
             })
             .unwrap_or(false);
@@ -1838,6 +1867,7 @@ fn paint(hwnd: HWND) -> Option<i32> {
                         pinned: s.app.config.pin_position,
                         filter: s.app.filter,
                         hidden_fields: &s.app.config.hidden_fields,
+                        peek_upstream: s.peek_upstream,
                         field_order: s.app.config.ordered_fields(),
                         name_color_theme: s.app.config.name_color_theme,
                         query: s.app.query.as_deref(),
@@ -1866,6 +1896,19 @@ fn on_timer(hwnd: HWND, id: usize, actions: &mut Vec<Action>) {
     match id {
         TIMER_POLL => {
             pump_worker(actions);
+            // A topmost no-activate panel never receives `WM_ACTIVATE`, so the
+            // peek also ends when another window takes the foreground.
+            let peek_ended = State::with(|s| {
+                if !s.peek_upstream || unsafe { GetForegroundWindow() } == s.peek_foreground {
+                    return false;
+                }
+                s.peek_upstream = false;
+                true
+            })
+            .unwrap_or(false);
+            if peek_ended {
+                actions.push(Action::Redraw);
+            }
             let done =
                 State::with(|s| s.settings_login.is_some() && !s.app.is_login()).unwrap_or(false);
             if done {
@@ -2101,6 +2144,18 @@ fn on_left_down(hwnd: HWND, lp: LPARAM, actions: &mut Vec<Action>) {
     let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
     let m = metrics_for(hwnd);
 
+    // A press anywhere but a yellow row ends the temporary upstream column.
+    let peek_ended = State::with(|s| {
+        if s.app.is_login() {
+            return false;
+        }
+        end_upstream_peek(s, m, x, y)
+    })
+    .unwrap_or(false);
+    if peek_ended {
+        actions.push(Action::Redraw);
+    }
+
     if State::with(|s| !s.app.is_login()).unwrap_or(false)
         && panel::settings_button(m).contains(x, y)
     {
@@ -2224,21 +2279,66 @@ fn on_left_up(hwnd: HWND, lp: LPARAM, actions: &mut Vec<Action>) {
 
     // Only act if the pointer is still over the card it went down on, so
     // dragging off cancels the action; pinned mode is display-only. Only a card
-    // with something to explain can get here — `hit_test` leaves every other
-    // one as the window's drag handle.
-    let index = State::with(|s| {
+    // that takes a click can get here — `hit_test` leaves every other one as
+    // the window's drag handle.
+    let click = State::with(|s| {
         if s.app.is_login() || s.app.config.pin_position {
             return None;
         }
         let view = list_view(s);
-        let index = panel::hit_error_row(m, &view, x, y)?;
-        (s.app.selected == Some(index)).then_some(index)
+        let index = panel::hit_action_row(m, &view, x, y)?;
+        let row = view.rows.get(index)?;
+        // A yellow dot on a hidden upstream-model column is a one-click look
+        // at the reply model. A row that also failed keeps its detail one
+        // more click away, so revealing the column never stacks a popup on it.
+        if view.peeks_upstream(row) && !s.peek_upstream {
+            return Some(RowClick::Peek);
+        }
+        (row.is_error() && s.app.selected == Some(index)).then_some(RowClick::Detail(index))
     })
     .flatten();
 
-    if let Some(index) = index {
-        actions.push(Action::ShowDetail(index, popup::click_point(hwnd, lp)));
+    match click {
+        Some(RowClick::Peek) => {
+            let foreground = unsafe { GetForegroundWindow() };
+            State::with(|s| {
+                s.peek_upstream = true;
+                s.peek_foreground = foreground;
+            });
+            actions.push(Action::Redraw);
+        }
+        Some(RowClick::Detail(index)) => {
+            actions.push(Action::ShowDetail(index, popup::click_point(hwnd, lp)));
+        }
+        None => {}
     }
+}
+
+/// What a released click on the list asked for.
+enum RowClick {
+    /// Show the hidden upstream-model column until the panel loses attention.
+    Peek,
+    /// Open the detail popup for this row.
+    Detail(usize),
+}
+
+/// End a temporary look at the upstream-model column unless the press landed
+/// on a row whose yellow dot keeps it open.
+fn end_upstream_peek(s: &mut State, m: Metrics, x: f32, y: f32) -> bool {
+    if !s.peek_upstream {
+        return false;
+    }
+    let keeps = {
+        let view = list_view(s);
+        panel::hit_row(m, &view, x, y)
+            .and_then(|index| view.rows.get(index))
+            .is_some_and(|row| view.peeks_upstream(row))
+    };
+    if keeps {
+        return false;
+    }
+    s.peek_upstream = false;
+    true
 }
 
 fn list_view(s: &State) -> ListView<'_> {
@@ -2254,6 +2354,7 @@ fn list_view(s: &State) -> ListView<'_> {
         pinned: s.app.config.pin_position,
         filter: s.app.filter,
         hidden_fields: &s.app.config.hidden_fields,
+        peek_upstream: s.peek_upstream,
         field_order: s.app.config.ordered_fields(),
         name_color_theme: s.app.config.name_color_theme,
         query: s.app.query.as_deref(),

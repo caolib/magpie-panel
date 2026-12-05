@@ -29,16 +29,26 @@ pub fn cost(value: f64) -> String {
     }
 }
 
-/// `456.5s|789s`: time to first token, then total latency. A side the gateway
-/// did not report draws `-`, so `4.5s|-` and `-|4.5s` say *which* half is
-/// missing instead of looking like a different format. Both missing is blank.
-pub fn latency(total_ms: Option<i64>, first_ms: Option<i64>) -> Option<String> {
-    let total = total_ms.filter(|ms| *ms > 0).map(seconds);
-    let first = first_ms.filter(|ms| *ms > 0).map(seconds);
-    match (first, total) {
-        (Some(first), Some(total)) => Some(format!("{first}|{total}")),
-        (Some(first), None) => Some(format!("{first}|{UNKNOWN}")),
-        (None, Some(total)) => Some(format!("{UNKNOWN}|{total}")),
+/// Time to first token, e.g. `456.5s`. It keeps `-` when the total is known
+/// but this half is not, so the split column still says which reading is
+/// missing; both missing is blank.
+pub fn first_token(total_ms: Option<i64>, first_ms: Option<i64>) -> Option<String> {
+    latency_half(first_ms, total_ms)
+}
+
+/// Total latency, e.g. `789s`. Missing and blank follow `first_token`.
+pub fn total_latency(total_ms: Option<i64>, first_ms: Option<i64>) -> Option<String> {
+    latency_half(total_ms, first_ms)
+}
+
+/// One side of the latency pair: its own reading, or `-` while the other
+/// side exists. Neither side means the request recorded no timing at all.
+fn latency_half(value: Option<i64>, other: Option<i64>) -> Option<String> {
+    let value = value.filter(|ms| *ms > 0).map(seconds);
+    let other = other.filter(|ms| *ms > 0);
+    match (value, other) {
+        (Some(value), _) => Some(value),
+        (None, Some(_)) => Some(UNKNOWN.to_string()),
         (None, None) => None,
     }
 }

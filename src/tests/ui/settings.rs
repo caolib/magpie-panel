@@ -119,25 +119,91 @@ fn the_fields_tab_lists_all_columns_in_normalized_order_including_hidden_ones() 
         );
         assert_eq!(fields[0].0, DisplayField::CreatedAt);
         assert_eq!(fields[1].0, DisplayField::UpstreamModel);
-        for (index, (field, checkbox)) in fields.iter().enumerate() {
+        let mut row = 0;
+        let mut index = 0;
+        while index < fields.len() {
+            let (field, checkbox) = fields[index];
             assert!(checkbox.body && checkbox.check);
-            assert_eq!(checkbox.selected, app.config.shows(*field));
+            assert_eq!(checkbox.selected, app.config.shows(field));
             assert_eq!(checkbox.rect.x, 24.0);
-            assert_eq!(checkbox.rect.y, 222.0 + index as f32 * 36.0);
+            assert_eq!(checkbox.rect.y, 222.0 + row as f32 * 36.0);
+            let move_owner = if field.is_latency_half() {
+                DisplayField::FirstToken
+            } else {
+                field
+            };
             for offset in [-1, 1] {
                 let button = l
                     .controls
                     .iter()
-                    .find(|c| c.action == Action::MoveField(*field, offset))
-                    .expect("move button for every column");
+                    .find(|c| c.action == Action::MoveField(move_owner, offset))
+                    .expect("move button for every column and the latency pair");
                 assert!(button.body && !button.check && !button.danger);
                 assert_eq!(button.label, if offset == -1 { "上移" } else { "下移" });
                 assert_eq!(button.rect.y, checkbox.rect.y);
                 assert!(button.rect.x >= checkbox.rect.x + checkbox.rect.w);
                 assert!(button.rect.x + button.rect.w <= width - 24.0);
             }
+            if field == DisplayField::FirstToken {
+                // The total shares this row and its move buttons; only the
+                // visibility checkbox is its own.
+                let (total, total_box) = fields[index + 1];
+                assert_eq!(total, DisplayField::TotalTime);
+                assert_eq!(total_box.rect.y, checkbox.rect.y);
+                assert!(total_box.rect.x >= checkbox.rect.x + checkbox.rect.w);
+                assert!(total_box.rect.x + total_box.rect.w <= width - 160.0);
+                index += 2;
+            } else {
+                index += 1;
+            }
+            row += 1;
         }
     }
+}
+
+#[test]
+fn the_latency_halves_share_one_settings_row_and_one_move_control() {
+    let app = app();
+    let state = State {
+        tab: Tab::Fields,
+        ..State::default()
+    };
+    let l = Layout::new(&app, &state, WIDTH, HEIGHT);
+    let control = |field| {
+        l.controls
+            .iter()
+            .find(|c| c.action == Action::Field(field))
+            .unwrap_or_else(|| panic!("checkbox for {field:?}"))
+    };
+    let first = control(DisplayField::FirstToken);
+    let total = control(DisplayField::TotalTime);
+    assert_eq!(first.rect.y, total.rect.y);
+    assert!(total.rect.x >= first.rect.x + first.rect.w);
+
+    // One move control for the pair; it is never duplicated per half.
+    for offset in [-1, 1] {
+        assert_eq!(
+            l.controls
+                .iter()
+                .filter(|c| c.action == Action::MoveField(DisplayField::FirstToken, offset))
+                .count(),
+            1
+        );
+        assert!(
+            !l.controls
+                .iter()
+                .any(|c| matches!(&c.action, Action::MoveField(DisplayField::TotalTime, _)))
+        );
+    }
+
+    // The row after the pair starts one row height below both boxes.
+    let ordered = app.config.ordered_fields();
+    let slot = ordered
+        .iter()
+        .position(|field| *field == DisplayField::FirstToken)
+        .unwrap();
+    let next = control(ordered[slot + DisplayField::LATENCY_PAIR.len()]);
+    assert_eq!(next.rect.y, first.rect.y + 36.0);
 }
 
 #[test]
@@ -341,12 +407,15 @@ fn only_the_first_up_and_last_down_buttons_are_disabled() {
                 ..State::default()
             };
             let l = Layout::new(&app, &state, width, height);
-            for (index, field) in fields.iter().copied().enumerate() {
+            for field in fields.iter().copied() {
+                // The latency pair shares one move control; only ask once.
+                if field == DisplayField::TotalTime {
+                    continue;
+                }
                 for offset in [-1, 1] {
                     let action = Action::MoveField(field, offset);
                     let button = l.controls.iter().find(|c| c.action == action).unwrap();
-                    let enabled =
-                        (offset != -1 || index > 0) && (offset != 1 || index + 1 < fields.len());
+                    let enabled = app.config.can_move_field(field, offset);
                     assert_eq!(l.enabled(&state, button), enabled);
                     l.focus_action(&mut state, Action::Field(field));
                     let scroll = state.scroll;
@@ -400,14 +469,30 @@ fn fields_keyboard_navigation_follows_order_skips_endpoints_and_scrolls_rows_int
         Action::ModelMismatchAlert,
         Action::CacheErrorType,
     ];
-    for (index, field) in fields.iter().copied().enumerate() {
+    let mut index = 0;
+    while index < fields.len() {
+        let field = fields[index];
         actions.push(Action::Field(field));
-        if index > 0 {
+        if field == DisplayField::FirstToken {
+            // Both visibility boxes come first, then the pair's one set of
+            // move buttons.
+            actions.push(Action::Field(DisplayField::TotalTime));
+            if app.config.can_move_field(field, -1) {
+                actions.push(Action::MoveField(field, -1));
+            }
+            if app.config.can_move_field(field, 1) {
+                actions.push(Action::MoveField(field, 1));
+            }
+            index += 2;
+            continue;
+        }
+        if app.config.can_move_field(field, -1) {
             actions.push(Action::MoveField(field, -1));
         }
-        if index + 1 < fields.len() {
+        if app.config.can_move_field(field, 1) {
             actions.push(Action::MoveField(field, 1));
         }
+        index += 1;
     }
     actions.push(Action::Close);
     for (width, height) in [(WIDTH, HEIGHT), (MIN_WIDTH, MIN_HEIGHT)] {

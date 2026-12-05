@@ -173,6 +173,9 @@ pub struct ListView<'a> {
     pub filter: FilterMask,
     /// Table columns the user switched off.
     pub hidden_fields: &'a [DisplayField],
+    /// Show the switched-off upstream-model column for one look, until the
+    /// panel loses attention again.
+    pub peek_upstream: bool,
     /// All configurable columns in saved order, including hidden ones.
     pub field_order: Vec<DisplayField>,
     /// Palette for model and provider names; other cell colours stay fixed.
@@ -190,6 +193,18 @@ impl ListView<'_> {
     /// Whether one column should be drawn.
     pub fn shows(&self, field: DisplayField) -> bool {
         !self.hidden_fields.contains(&field)
+            || (field == DisplayField::UpstreamModel && self.peek_upstream)
+    }
+
+    /// Whether the upstream-model column is switched off in the settings.
+    fn upstream_hidden(&self) -> bool {
+        self.hidden_fields.contains(&DisplayField::UpstreamModel)
+    }
+
+    /// Whether a row's yellow mismatch dot is the only clue to the reply
+    /// model, i.e. clicking it should reveal the hidden upstream column.
+    pub fn peeks_upstream(&self, row: &Row) -> bool {
+        row.model_mismatch && self.upstream_hidden()
     }
 
     /// The caller a row names for the "one caller" check: the displayed name
@@ -594,14 +609,19 @@ pub fn hit_row(m: Metrics, v: &ListView, x: f32, y: f32) -> Option<usize> {
     m.row_at(y, v.scroll, v.rows.len())
 }
 
-/// The row a point is over whose detail can be opened, if any. Only rows with
-/// something to explain take a click; everything else stays a drag handle.
-pub fn hit_error_row(m: Metrics, v: &ListView, x: f32, y: f32) -> Option<usize> {
+/// The row a point is over that takes a click, if any. Only rows with
+/// something to explain — a failure or retry, or a yellow mismatch dot whose
+/// upstream-model column is hidden — take a click; everything else stays a
+/// drag handle.
+pub fn hit_action_row(m: Metrics, v: &ListView, x: f32, y: f32) -> Option<usize> {
     if v.pinned {
         return None;
     }
     let index = hit_row(m, v, x, y)?;
-    v.rows.get(index).filter(|r| r.is_error()).map(|_| index)
+    v.rows
+        .get(index)
+        .filter(|row| row.is_error() || v.peeks_upstream(row))
+        .map(|_| index)
 }
 
 #[cfg(test)]

@@ -55,6 +55,56 @@ fn a_snapshot_replaces_the_list_newest_first() {
 }
 
 #[test]
+fn a_live_request_borrows_the_unique_label_of_finished_requests() {
+    let config = Config {
+        account_providers: vec!["ag".into()],
+        ..Config::default()
+    };
+    let mut app = App::new(config);
+    let finished = row(
+        r#"{"t":"2026-10-20T09:00:00Z","provider":"ag","providerName":"AG","providerKeyName":"clib"}"#,
+        "a1",
+    );
+    let live = live_row(
+        r#"{"id":7,"provider":"ag","model":"m","started":"2026-10-20T09:00:05Z"}"#,
+        "a1",
+    );
+    app.apply_updates(vec![Update::Snapshot {
+        rows: vec![finished, live],
+    }]);
+    let live = app.rows.iter().find(|row| row.live).expect("live row");
+    assert_eq!(live.provider.as_deref(), Some("AG"));
+    assert_eq!(live.provider_label().as_deref(), Some("AG-clib"));
+}
+
+#[test]
+fn a_live_request_does_not_guess_between_several_finished_labels() {
+    let config = Config {
+        account_providers: vec!["ag".into()],
+        ..Config::default()
+    };
+    let mut app = App::new(config);
+    let rows = vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:00Z","provider":"ag","providerName":"AG","providerKeyName":"one"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:01Z","provider":"ag","providerName":"AG","providerKeyName":"two"}"#,
+            "a1",
+        ),
+        live_row(
+            r#"{"id":7,"provider":"ag","model":"m","started":"2026-10-20T09:00:05Z"}"#,
+            "a1",
+        ),
+    ];
+    app.apply_updates(vec![Update::Snapshot { rows }]);
+    let live = app.rows.iter().find(|row| row.live).expect("live row");
+    assert_eq!(live.provider.as_deref(), Some("AG"));
+    assert_eq!(live.provider_label().as_deref(), Some("AG"));
+}
+
+#[test]
 fn account_ids_show_only_for_opted_in_multi_account_providers() {
     let mut rows = vec![
         row(

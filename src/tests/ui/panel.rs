@@ -34,6 +34,7 @@ fn view<'a>(rows: &'a [Row], accounts: &'a [Account]) -> ListView<'a> {
         pinned: false,
         filter: crate::model::FILTER_NONE,
         hidden_fields: &[],
+        peek_upstream: false,
         field_order: DisplayField::ALL.to_vec(),
         name_color_theme: NameColorTheme::Classic,
         query: None,
@@ -159,9 +160,47 @@ fn only_rows_with_something_to_explain_are_clickable() {
     let v = view(&rows, &accounts);
     let ok = m.row_rect(0, 0.0);
     let bad = m.row_rect(1, 0.0);
-    assert_eq!(hit_error_row(m, &v, ok.x + 5.0, ok.y + 2.0), None);
-    assert_eq!(hit_error_row(m, &v, bad.x + 5.0, bad.y + 2.0), Some(1));
+    assert_eq!(hit_action_row(m, &v, ok.x + 5.0, ok.y + 2.0), None);
+    assert_eq!(hit_action_row(m, &v, bad.x + 5.0, bad.y + 2.0), Some(1));
     assert_eq!(rows[1].status, Status::Failed);
+}
+
+#[test]
+fn a_hidden_upstream_column_makes_a_mismatch_row_clickable() {
+    let m = Metrics::new(800.0, 400.0, 1.0);
+    let rows = vec![
+        row(r#"{"model":"a","served":"a"}"#, "a1"),
+        row(r#"{"model":"a","served":"b"}"#, "a1"),
+    ];
+    assert!(!rows[0].model_mismatch);
+    assert!(rows[1].model_mismatch);
+    let accounts = accounts();
+    let mut v = view(&rows, &accounts);
+    let matching = m.row_rect(0, 0.0);
+    let mismatch = m.row_rect(1, 0.0);
+    // With the column visible the yellow dot explains itself: no click.
+    assert_eq!(
+        hit_action_row(m, &v, mismatch.x + 5.0, mismatch.y + 2.0),
+        None
+    );
+    // Hidden, the mismatch row opens the column for a look; a matching row
+    // stays a drag handle.
+    let hidden = [DisplayField::UpstreamModel];
+    v.hidden_fields = &hidden;
+    assert_eq!(
+        hit_action_row(m, &v, mismatch.x + 5.0, mismatch.y + 2.0),
+        Some(1)
+    );
+    assert_eq!(
+        hit_action_row(m, &v, matching.x + 5.0, matching.y + 2.0),
+        None
+    );
+    // The peek flag itself does not make the click any different.
+    v.peek_upstream = true;
+    assert_eq!(
+        hit_action_row(m, &v, mismatch.x + 5.0, mismatch.y + 2.0),
+        Some(1)
+    );
 }
 
 #[test]

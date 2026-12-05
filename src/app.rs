@@ -8,6 +8,10 @@ use crate::model::{self, Filter, FilterMask, Row};
 use crate::ui::login::LoginForm;
 use crate::worker::{AccountIssue, Update};
 
+/// The account/key label a provider's finished requests agree on. `None`
+/// inside means the loaded rows disagree, so a live row must not guess.
+type ProviderLabel<'a> = Option<(Option<&'a str>, Option<&'a str>)>;
+
 /// Which surface the panel is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -211,6 +215,32 @@ impl App {
                 }
             }
         }
+        // The live trace only names the account or key when its candidates
+        // carry that identity; some providers' candidates only say "provider".
+        // In that case reuse the label of finished requests from the same
+        // provider, but only while every one of them agrees, so a provider
+        // with several keys or accounts is never guessed.
+        let mut provider_labels: std::collections::HashMap<(&str, &str), ProviderLabel<'_>> =
+            std::collections::HashMap::new();
+        for row in self.raw_rows.iter().filter(|row| !row.live) {
+            let Some(identity) = row.provider_identity() else {
+                continue;
+            };
+            let label = (row.provider_account.as_deref(), row.provider_key.as_deref());
+            if label == (None, None) {
+                continue;
+            }
+            match provider_labels.entry((row.account_id.as_str(), identity)) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    if *entry.get() != Some(label) {
+                        entry.insert(None);
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(Some(label));
+                }
+            }
+        }
         let mut rows: Vec<_> = self
             .raw_rows
             .iter()
@@ -223,6 +253,16 @@ impl App {
                 {
                     display.provider =
                         Some(model::apply_aliases(name, &self.config.provider_aliases));
+                }
+                if row.live
+                    && display.provider_account.is_none()
+                    && display.provider_key.is_none()
+                    && let Some(identity) = row.provider_identity()
+                    && let Some(Some((account, key))) =
+                        provider_labels.get(&(row.account_id.as_str(), identity))
+                {
+                    display.provider_account = account.map(str::to_string);
+                    display.provider_key = key.map(str::to_string);
                 }
                 // Only providers the user opted in may show an account id.
                 display.multi_account_providers = std::sync::Arc::new(
