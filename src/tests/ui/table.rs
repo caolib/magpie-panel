@@ -436,6 +436,92 @@ fn a_499_reads_as_a_cancellation_in_normal_text_colour() {
 }
 
 #[test]
+fn the_cache_cell_shows_an_error_type_when_enabled() {
+    let on = crate::config::Config {
+        cache_error_type: true,
+        ..Default::default()
+    };
+    let shown = |json: &str| row(json).for_display(&on);
+
+    let failed = shown(r#"{"model":"a","status":502,"err_type":"rate_limit_error"}"#);
+    assert_eq!(
+        Column::Field(DisplayField::Cache).text(&failed, 0),
+        "rate_limit_error"
+    );
+
+    // Without a type the existing code text is the fallback.
+    assert_eq!(
+        Column::Field(DisplayField::Cache).text(&shown(r#"{"model":"a","status":502}"#), 0),
+        "502"
+    );
+    assert_eq!(
+        Column::Field(DisplayField::Cache).text(&shown(r#"{"model":"a","status":499}"#), 0),
+        "取消"
+    );
+    // A 499 that does carry a type shows the type instead.
+    assert_eq!(
+        Column::Field(DisplayField::Cache).text(
+            &shown(r#"{"model":"a","status":499,"err_type":"client_gone"}"#),
+            0
+        ),
+        "client_gone"
+    );
+
+    // A live failure uses the trace's fail taxonomy.
+    let mut active: crate::model::ActiveRequest =
+        serde_json::from_str(r#"{"route":9,"model":"gpt-5"}"#).unwrap();
+    active.trace_status = Some(502);
+    active.trace_fail = Some("upstream_error".into());
+    let live = Row::from_active(&active).for_display(&on);
+    assert_eq!(
+        Column::Field(DisplayField::Cache).text(&live, 0),
+        "upstream_error"
+    );
+
+    // Switched off, the code stays.
+    let off = row(r#"{"model":"a","status":502,"err_type":"rate_limit_error"}"#)
+        .for_display(&crate::config::Config::default());
+    assert_eq!(Column::Field(DisplayField::Cache).text(&off, 0), "502");
+
+    // A healthy row keeps its hit rate under the switch.
+    let healthy = shown(r#"{"model":"a","in":100,"cache_read":50}"#);
+    assert_eq!(
+        Column::Field(DisplayField::Cache).text(&healthy, 0),
+        "33.33%"
+    );
+}
+
+#[test]
+fn a_long_error_type_is_capped_and_ellipsized() {
+    let on = crate::config::Config {
+        cache_error_type: true,
+        ..Default::default()
+    };
+    let long = row(
+        r#"{"model":"a","status":502,"err_type":"a_very_long_upstream_error_type_name_that_keeps_going"}"#,
+    )
+    .for_display(&on);
+    let rows = [long];
+    let columns = [Column::Field(DisplayField::Cache)];
+    let measure = |s: &str| s.chars().count() as f32 * 8.0;
+    for scale in [1.0f32, 1.5, 2.0] {
+        let widths = column_widths(&rows, &columns, 0, scale, |s| measure(s) * scale);
+        assert_eq!(widths[0], CACHE_MAX_WIDTH * scale);
+        let full = columns[0].text(&rows[0], 0);
+        let shown = ellipsize(&full, widths[0] - CELL_HPAD * scale * 2.0, |s| {
+            measure(s) * scale
+        });
+        assert!(shown.ends_with('…'));
+        assert!(measure(&shown) * scale <= widths[0] - CELL_HPAD * scale * 2.0);
+    }
+
+    // A percentage never approaches the cap.
+    let healthy = row(r#"{"model":"a","in":100,"cache_read":50}"#).for_display(&on);
+    let widths = column_widths(&[healthy], &columns, 0, 1.0, measure);
+    assert!(widths[0] < CACHE_MAX_WIDTH);
+}
+
+#[test]
 fn retry_cells_distinguish_a_retry_from_a_handover() {
     assert_eq!(
         Column::Field(DisplayField::Retry).text(&row(r#"{"tries":3}"#), 0),

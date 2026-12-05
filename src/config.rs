@@ -79,6 +79,9 @@ pub struct Config {
     /// Paint the status dot yellow when the upstream reply declares a model
     /// other than the one Magpie selected for the request.
     pub model_mismatch_alert: bool,
+    /// Show a failed request's error type in the cache column instead of its
+    /// HTTP status code. Off by default; an empty type falls back to the code.
+    pub cache_error_type: bool,
     pub window: WindowState,
 }
 
@@ -189,6 +192,7 @@ impl Default for Config {
             auto_group: false,
             fable_input_alert: true,
             model_mismatch_alert: true,
+            cache_error_type: false,
             window: WindowState::default(),
         }
     }

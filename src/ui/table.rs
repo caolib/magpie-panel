@@ -31,6 +31,9 @@ fn cell_text_width(width: f32, scale: f32) -> f32 {
 
 /// Full supplier column width at base density, including horizontal padding.
 const PROVIDER_MAX_WIDTH: f32 = 180.0;
+/// The cache column shows percentages normally; an error type can be long, so
+/// it takes the same cap as the supplier cell.
+const CACHE_MAX_WIDTH: f32 = PROVIDER_MAX_WIDTH;
 
 /// The status cell is a dot, not a word.
 const STATUS_DOT: &str = "●";
@@ -121,7 +124,7 @@ impl Column {
                     (row.total_tokens() > 0).then(|| fmt::tokens_compact(row.total_tokens()))
                 }
                 // Errors stay compact even if the failed attempt used cache.
-                DisplayField::Cache if error_code(row).is_some() => error_code(row),
+                DisplayField::Cache if error_code(row).is_some() => cache_error_text(row),
                 DisplayField::Cache => row
                     .cache_hit_hundredths()
                     .map(|(whole, frac)| format!("{whole}.{frac:02}%")),
@@ -311,6 +314,21 @@ fn source_text(row: &Row) -> Option<String> {
 const CANCELLED_CODE: i64 = 499;
 const CANCELLED_LABEL: &str = "取消";
 
+/// The cache cell's failure text: the error type when the switch is on and the
+/// row knows one, otherwise the HTTP status code (499 stays "取消").
+fn cache_error_text(row: &Row) -> Option<String> {
+    if row.error_type_in_cache
+        && let Some(kind) = row
+            .error_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+    {
+        return Some(kind.to_string());
+    }
+    error_code(row)
+}
+
 /// Error messages belong in the popup; only the code affects table width.
 fn error_code(row: &Row) -> Option<String> {
     row.status_code
@@ -390,10 +408,10 @@ fn column_widths(
                 width = width.max(cell);
             }
             let padded = width + CELL_HPAD * scale * 2.0;
-            if *column == Column::Field(DisplayField::Provider) {
-                padded.min(PROVIDER_MAX_WIDTH * scale)
-            } else {
-                padded
+            match column {
+                Column::Field(DisplayField::Provider) => padded.min(PROVIDER_MAX_WIDTH * scale),
+                Column::Field(DisplayField::Cache) => padded.min(CACHE_MAX_WIDTH * scale),
+                _ => padded,
             }
         })
         .collect()
@@ -486,7 +504,10 @@ pub(super) fn draw(
             } else {
                 0.0
             };
-            let text = if *column == Column::Field(DisplayField::Provider) {
+            let text = if matches!(
+                *column,
+                Column::Field(DisplayField::Provider | DisplayField::Cache)
+            ) {
                 let room = (cell_text_width(*width, m.scale) - icon_advance).max(0.0);
                 ellipsize(&text, room, |s| p.dual_measure(&fonts.small, s))
             } else {

@@ -38,6 +38,8 @@ pub enum Action {
     FableInputAlert,
     /// Yellow status dot when the upstream reply names a different model.
     ModelMismatchAlert,
+    /// Show a failed request's error type in the cache column, not its code.
+    CacheErrorType,
     /// The opacity cell, covered by a native edit box that types the number.
     OpacityInput,
     /// Apply what the opacity box holds; unparsable input reverts.
@@ -437,8 +439,19 @@ impl Layout {
             Action::ModelMismatchAlert,
             app.config.model_mismatch_alert,
         );
+        self.checkbox(
+            Rect {
+                x: 24.0,
+                y: 176.0,
+                w: self.width - 48.0,
+                h: 30.0,
+            },
+            "失败请求在命中率列显示错误类型",
+            Action::CacheErrorType,
+            app.config.cache_error_type,
+        );
         let fields = app.config.ordered_fields();
-        let mut y = 186.0;
+        let mut y = 222.0;
         for (index, field) in fields.iter().copied().enumerate() {
             self.checkbox(
                 Rect {

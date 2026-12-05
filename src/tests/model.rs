@@ -393,6 +393,26 @@ fn a_reply_naming_an_unrelated_model_is_flagged_on_raw_short_names() {
 }
 
 #[test]
+fn the_cache_error_type_switch_is_carried_on_the_display_row() {
+    let raw = Row::from_record(&record(
+        r#"{"model":"a","status":502,"err_type":"rate_limit"}"#,
+    ));
+    assert!(!raw.error_type_in_cache);
+
+    let on = crate::config::Config {
+        cache_error_type: true,
+        ..Default::default()
+    };
+    let shown = raw.for_display(&on);
+    assert!(shown.error_type_in_cache);
+    assert_eq!(shown.error_type.as_deref(), Some("rate_limit"));
+
+    let off = crate::config::Config::default();
+    assert!(!raw.for_display(&off).error_type_in_cache);
+    assert!(!Row::from_active(&ActiveRequest::default()).error_type_in_cache);
+}
+
+#[test]
 fn only_the_compact_kind_marks_a_compaction_request() {
     let compact = Row::from_record(&record(r#"{"model":"m","kind":"compact"}"#));
     assert!(compact.is_compaction());

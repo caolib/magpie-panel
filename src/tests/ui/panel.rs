@@ -113,9 +113,12 @@ fn pinned_mode_shifts_the_filter_button_past_the_lock_icon() {
 
 #[test]
 fn the_filter_summary_names_the_selection() {
-    use crate::model::{FILTER_FAILED, FILTER_LIVE, FILTER_NONE};
+    use crate::model::{FILTER_COMPLETED, FILTER_FAILED, FILTER_LIVE, FILTER_NONE, FILTER_RETRIED};
     assert_eq!(filter_summary(FILTER_NONE).0, "全部");
-    assert_eq!(filter_summary(FILTER_FAILED).0, "败");
+    assert_eq!(filter_summary(FILTER_COMPLETED).0, "已完成");
+    assert_eq!(filter_summary(FILTER_FAILED).0, "失败");
+    assert_eq!(filter_summary(FILTER_LIVE).0, "进行中");
+    assert_eq!(filter_summary(FILTER_RETRIED).0, "重试");
     assert_eq!(filter_summary(FILTER_FAILED | FILTER_LIVE).0, "2项");
 }
 

@@ -653,6 +653,9 @@ pub struct Row {
     /// The reply declared a different model than the one Magpie selected.
     /// Decided on the raw short names, so display aliases cannot hide it.
     pub model_mismatch: bool,
+    /// Whether the cache cell shows this row's error type instead of its HTTP
+    /// status code. A display switch, not a wire field.
+    pub error_type_in_cache: bool,
     /// Magpie's raw call kind; `"compact"` marks a context-compaction request.
     pub kind: Option<String>,
     /// Whether the reply was streamed: `Some(true)` when Magpie timed a first
@@ -751,6 +754,7 @@ impl Row {
             .and_then(|a| config.alias_logo(crate::config::AliasKind::Agent, a));
         row.fable_input_high &= config.fable_input_alert;
         row.model_mismatch &= config.model_mismatch_alert;
+        row.error_type_in_cache = config.cache_error_type;
         row.show_account = self
             .provider_identity()
             .is_some_and(|provider| config.shows_provider_account(provider));
@@ -836,6 +840,7 @@ impl Row {
             model,
             served_model: non_empty(record.served.as_deref()),
             model_mismatch,
+            error_type_in_cache: false,
             kind: non_empty(record.kind.as_deref()),
             stream: if record.ttft_ms.is_some_and(|ms| ms > 0)
                 || record.first_text_ms.is_some_and(|ms| ms > 0)
@@ -923,6 +928,7 @@ impl Row {
             served_model: None,
             // Live feeds carry no reply-declared model.
             model_mismatch: false,
+            error_type_in_cache: false,
             kind: non_empty(active.trace_kind.as_deref()),
             stream: None,
             raw_provider: provider.clone(),
@@ -1163,8 +1169,8 @@ impl Status {
     }
 }
 
-/// Which rows the table shows. The header chips mirror this enum, plus 全 for
-/// the empty mask. Filtering happens locally on the fetched page.
+/// Which rows the table shows. The header dropdown mirrors this enum; the
+/// empty mask means everything. Filtering happens locally on the fetched page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]
@@ -1185,14 +1191,14 @@ pub const FILTER_LIVE: FilterMask = 1 << 2;
 pub const FILTER_RETRIED: FilterMask = 1 << 3;
 
 impl Filter {
-    /// Header chip labels: one character each.
+    /// Label shown on the header dropdown and its menu.
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => "全",
-            Filter::Completed => "成",
-            Filter::Failed => "败",
-            Filter::Live => "行",
-            Filter::Retried => "重",
+            Filter::All => "全部",
+            Filter::Completed => "已完成",
+            Filter::Failed => "失败",
+            Filter::Live => "进行中",
+            Filter::Retried => "重试",
         }
     }
 

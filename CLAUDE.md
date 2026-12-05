@@ -31,6 +31,7 @@ cargo fmt -- --check
 - `rowLimit` 随窗口高度重算。
 - `fableInputAlert`（默认开，设置窗口「属性显示」页可关）：原始模型名含 `fable` 且 `in` > 4 时模型名标红。判定在 `Row::from_record` 用原始名完成，`for_display` 只按开关屏蔽。
 - `modelMismatchAlert`（默认开，同一页可关）：`model` 与 `served` 都存在时按短名、忽略大小写比较，两者互不包含才算不一致（日期后缀等包含关系不警示）；不一致时状态列标黄（覆盖失败红，压缩三角同样变黄）。判定用原始名；无 `served` 的进行中行不警示。`served` 不套用模型映射，`UpstreamModel` 列显示完整原始字符串。
+- `cacheErrorType`（默认关，同一页可开）：开启后，当前会在命中率列显示状态码的失败/进行中出错行改显示 `error_type`（完成行来自 `err_type`，进行中行来自 trace 的 `fail`）；类型为空回退状态码文本（499 仍是「取消」）。只影响命中率列，错误列与详情不变；长类型按 180px（与供应商列同宽）截断并省略。
 
 ## 线程与状态
 

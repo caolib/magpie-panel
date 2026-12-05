@@ -799,7 +799,7 @@ fn an_environment_override_is_trimmed_and_optional() {
 #[test]
 fn logical_window_sizes_scale_with_the_monitor() {
     let (min_w, min_h) = min_window_size(2.0);
-    assert_eq!(min_w, 424);
+    assert_eq!(min_w, 444);
     assert_eq!(min_h, 160);
 }
 
@@ -833,4 +833,20 @@ fn the_model_mismatch_alert_defaults_on_and_remembers_being_switched_off() {
     assert_eq!(json["modelMismatchAlert"], false);
     let back: Config = serde_json::from_value(json).unwrap();
     assert!(!back.model_mismatch_alert);
+}
+
+#[test]
+fn the_cache_error_type_switch_defaults_off_and_round_trips() {
+    assert!(!Config::default().cache_error_type);
+    let existing: Config = serde_json::from_str(r#"{"rowLimit":5}"#).unwrap();
+    assert!(!existing.cache_error_type);
+
+    let on = Config {
+        cache_error_type: true,
+        ..Config::default()
+    };
+    let json = serde_json::to_value(&on).unwrap();
+    assert_eq!(json["cacheErrorType"], true);
+    let back: Config = serde_json::from_value(json).unwrap();
+    assert!(back.cache_error_type);
 }

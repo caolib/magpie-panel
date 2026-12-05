@@ -2690,17 +2690,6 @@ fn show_menu(hwnd: HWND) {
     }
 }
 
-/// Label a filter shows in the dropdown menu.
-fn filter_menu_label(filter: model::Filter) -> &'static str {
-    match filter {
-        model::Filter::All => "全部",
-        model::Filter::Completed => "已完成",
-        model::Filter::Failed => "失败",
-        model::Filter::Live => "进行中",
-        model::Filter::Retried => "重试",
-    }
-}
-
 /// Open the header filter dropdown. Status filters toggle, so the menu reopens
 /// after each pick until the user clicks elsewhere or chooses 全部; that keeps
 /// the old multi-select behaviour without spending header space on chips.
@@ -2722,7 +2711,8 @@ fn show_filter_menu(hwnd: HWND, at: POINT) {
                 } else {
                     mask & filter.mask() != 0
                 };
-                let mut wide = filter_menu_label(filter)
+                let mut wide = filter
+                    .label()
                     .encode_utf16()
                     .chain(std::iter::once(0))
                     .collect::<Vec<u16>>();

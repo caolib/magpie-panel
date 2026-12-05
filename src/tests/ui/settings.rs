@@ -123,7 +123,7 @@ fn the_fields_tab_lists_all_columns_in_normalized_order_including_hidden_ones() 
             assert!(checkbox.body && checkbox.check);
             assert_eq!(checkbox.selected, app.config.shows(*field));
             assert_eq!(checkbox.rect.x, 24.0);
-            assert_eq!(checkbox.rect.y, 186.0 + index as f32 * 36.0);
+            assert_eq!(checkbox.rect.y, 222.0 + index as f32 * 36.0);
             for offset in [-1, 1] {
                 let button = l
                     .controls
@@ -226,7 +226,11 @@ fn the_fields_tab_offers_a_separate_auto_grouping_checkbox() {
             l.focus_next(&mut state, false);
             assert_eq!(state.focus, Some(Action::ModelMismatchAlert));
             l.focus_next(&mut state, false);
+            assert_eq!(state.focus, Some(Action::CacheErrorType));
+            l.focus_next(&mut state, false);
             assert_eq!(state.focus, Some(Action::Field(DisplayField::Stream)));
+            l.focus_next(&mut state, true);
+            assert_eq!(state.focus, Some(Action::CacheErrorType));
             l.focus_next(&mut state, true);
             assert_eq!(state.focus, Some(Action::ModelMismatchAlert));
             l.focus_next(&mut state, true);
@@ -394,6 +398,7 @@ fn fields_keyboard_navigation_follows_order_skips_endpoints_and_scrolls_rows_int
         Action::ResetFieldOrder,
         Action::FableInputAlert,
         Action::ModelMismatchAlert,
+        Action::CacheErrorType,
     ];
     for (index, field) in fields.iter().copied().enumerate() {
         actions.push(Action::Field(field));
@@ -1190,6 +1195,34 @@ fn the_fields_tab_offers_the_model_mismatch_alert_checkbox() {
             assert_eq!(
                 l.hit(&state, rect.x + 2.0, rect.y + 2.0),
                 Some(Action::ModelMismatchAlert)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_fields_tab_offers_the_cache_error_type_checkbox() {
+    let mut app = app();
+    for enabled in [true, false] {
+        app.config.cache_error_type = enabled;
+        for (width, height) in [(WIDTH, HEIGHT), (MIN_WIDTH, MIN_HEIGHT)] {
+            let state = State {
+                tab: Tab::Fields,
+                ..State::default()
+            };
+            let l = Layout::new(&app, &state, width, height);
+            let toggle = l
+                .controls
+                .iter()
+                .find(|c| c.action == Action::CacheErrorType)
+                .expect("cache error type checkbox");
+            assert!(toggle.body && toggle.check && !toggle.danger);
+            assert_eq!(toggle.selected, enabled);
+            assert!(toggle.rect.x >= 24.0 && toggle.rect.x + toggle.rect.w <= width - 24.0);
+            let rect = l.screen_rect(toggle, state.scroll);
+            assert_eq!(
+                l.hit(&state, rect.x + 2.0, rect.y + 2.0),
+                Some(Action::CacheErrorType)
             );
         }
     }

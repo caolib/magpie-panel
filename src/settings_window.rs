@@ -961,6 +961,13 @@ fn dispatch(hwnd: HWND, action: Action) {
                 s.app.save();
             });
         }
+        Action::CacheErrorType => {
+            PanelState::with(|s| {
+                s.app.config.cache_error_type = !s.app.config.cache_error_type;
+                s.app.rebuild();
+                s.app.save();
+            });
+        }
         Action::NameColorTheme(theme) => {
             PanelState::with(|s| {
                 s.app.config.name_color_theme = theme;

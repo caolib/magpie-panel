@@ -23,8 +23,9 @@ pub(crate) fn account_color(accounts: &[Account], id: &str) -> u32 {
 }
 
 /// Authored at 96 DPI; multiplied by `Metrics::scale` at draw time.
-/// Header filter button: one compact dropdown replacing the old chip row.
-const FILTER_BTN_W: f32 = 52.0;
+/// Header filter button: one dropdown replacing the old chip row. Wide enough
+/// for the longest label (进行中 / 已完成) plus its caret.
+const FILTER_BTN_W: f32 = 62.0;
 const FILTER_BTN_H: f32 = 20.0;
 /// The settings button, sized for its two-character label.
 const SETTINGS_W: f32 = 36.0;
@@ -41,7 +42,7 @@ const NAME_GAP: f32 = 8.0;
 pub const MIN_LOGICAL_WIDTH: f32 =
     2.0 + FILTER_BTN_W + 8.0 + QUERY_BOX_W + 6.0 + SETTINGS_W + crate::ui::layout::PAD * 2.0;
 
-/// Chip order on the header, left to right.
+/// Filter order in the header dropdown menu, top to bottom.
 pub(crate) const FILTERS: [Filter; 5] = [
     Filter::All,
     Filter::Completed,
@@ -168,7 +169,7 @@ pub struct ListView<'a> {
     /// A connection did not answer the last poll: the settings button turns red.
     pub settings_alert: bool,
     pub pinned: bool,
-    /// Selected status-filter bits; the header chips highlight against this.
+    /// Selected status-filter bits; the header dropdown summarises this.
     pub filter: FilterMask,
     /// Table columns the user switched off.
     pub hidden_fields: &'a [DisplayField],
