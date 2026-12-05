@@ -30,7 +30,7 @@ cargo fmt -- --check
 - `pollSeconds` / `activePollSeconds`（默认 5 / 1）只能改配置后重启，设置窗口没有；无进行中请求时从 `pollSeconds` 每轮增加 1 秒，默认到 10 秒封顶（若配置值更大则不缩短）。`period`（默认 `30d`）同样只改配置，决定 usage 窗口。
 - `rowLimit` 随窗口高度重算。
 - `fableInputAlert`（默认开，设置窗口「属性显示」页可关）：原始模型名含 `fable` 且 `in` > 4 时模型名标红。判定在 `Row::from_record` 用原始名完成，`for_display` 只按开关屏蔽。
-- `modelMismatchAlert`（默认开，同一页可关）：`model` 与 `served` 都存在时按短名、忽略大小写比较，不同则状态列标黄（覆盖失败红，压缩三角同样变黄）。判定用原始名；无 `served` 的进行中行不警示。`served` 不套用模型映射，`UpstreamModel` 列显示完整原始字符串。
+- `modelMismatchAlert`（默认开，同一页可关）：`model` 与 `served` 都存在时按短名、忽略大小写比较，两者互不包含才算不一致（日期后缀等包含关系不警示）；不一致时状态列标黄（覆盖失败红，压缩三角同样变黄）。判定用原始名；无 `served` 的进行中行不警示。`served` 不套用模型映射，`UpstreamModel` 列显示完整原始字符串。
 
 ## 线程与状态
 

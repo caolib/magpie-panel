@@ -347,23 +347,26 @@ fn routed_models_show_only_the_served_name_and_effort() {
 }
 
 #[test]
-fn a_reply_naming_a_different_model_is_flagged_on_raw_short_names() {
-    let row = Row::from_record(&record(FULL));
-    assert_eq!(row.model, "anthropic/claude-sonnet-4");
-    assert_eq!(
-        row.served_model.as_deref(),
-        Some("claude-sonnet-4-20250514")
-    );
-    assert!(row.model_mismatch);
+fn a_reply_naming_an_unrelated_model_is_flagged_on_raw_short_names() {
+    let mismatched = Row::from_record(&record(
+        r#"{"model":"anthropic/claude-sonnet-4","served":"claude-opus-4"}"#,
+    ));
+    assert!(mismatched.model_mismatch);
 
     for json in [
         r#"{"model":"openai/GPT-5","served":"gpt-5"}"#,
         r#"{"model":"gpt-5","served":"  gpt-5  "}"#,
+        // A date suffix or a longer variant is accepted in either direction.
+        r#"{"model":"gpt-5","served":"gpt-5-2025-08-07"}"#,
+        r#"{"model":"gpt-5-2025-08-07","served":"gpt-5"}"#,
+        r#"{"model":"GPT-5","served":"gpt-5-turbo"}"#,
         r#"{"model":"gpt-5"}"#,
         r#"{"served":"gpt-5"}"#,
     ] {
         assert!(!Row::from_record(&record(json)).model_mismatch, "{json}");
     }
+    // The bundled fixture differs only by a date suffix.
+    assert!(!Row::from_record(&record(FULL)).model_mismatch);
     // Live feeds carry no reply-declared model.
     assert!(!Row::from_active(&ActiveRequest::default()).model_mismatch);
 
@@ -378,18 +381,15 @@ fn a_reply_naming_a_different_model_is_flagged_on_raw_short_names() {
         }],
         ..Default::default()
     };
-    let shown = row.for_display(&config);
+    let shown = mismatched.for_display(&config);
     assert!(shown.model_mismatch);
     assert_eq!(shown.model, "c-sonnet-4");
-    assert_eq!(
-        shown.served_model.as_deref(),
-        Some("claude-sonnet-4-20250514")
-    );
+    assert_eq!(shown.served_model.as_deref(), Some("claude-opus-4"));
     let off = crate::config::Config {
         model_mismatch_alert: false,
         ..config
     };
-    assert!(!row.for_display(&off).model_mismatch);
+    assert!(!mismatched.for_display(&off).model_mismatch);
 }
 
 #[test]

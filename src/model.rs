@@ -27,14 +27,20 @@ pub fn short_model_name(model: &str) -> &str {
 }
 
 /// Whether the reply declares a different model than the one Magpie selected.
-/// Compared as short names, trimmed and case-insensitively; an empty side
-/// means there is nothing to compare.
+/// Short names are compared without case; one name containing the other is
+/// accepted as the same model (a dated or otherwise suffixed variant), so only
+/// unrelated names warn. An empty side means there is nothing to compare.
 fn models_differ(selected: &str, served: Option<&str>) -> bool {
     let selected = short_model_name(selected.trim());
     let Some(served) = served.map(str::trim).filter(|served| !served.is_empty()) else {
         return false;
     };
-    !selected.is_empty() && !selected.eq_ignore_ascii_case(short_model_name(served))
+    if selected.is_empty() {
+        return false;
+    }
+    let selected = selected.to_ascii_lowercase();
+    let served = short_model_name(served).to_ascii_lowercase();
+    !served.contains(&selected) && !selected.contains(&served)
 }
 
 /// One supplier cell: prefer the subscription account, otherwise the upstream

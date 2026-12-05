@@ -356,12 +356,14 @@ fn a_compaction_row_swaps_the_status_dot_for_a_triangle() {
 fn a_reply_naming_another_model_turns_the_status_shape_yellow() {
     let mismatched = row(r#"{"model":"anthropic/claude-sonnet-4","served":"claude-opus-4"}"#);
     let same = row(r#"{"model":"anthropic/claude-sonnet-4","served":"claude-sonnet-4"}"#);
+    let dated = row(r#"{"model":"gpt-5","served":"gpt-5-2025-08-07"}"#);
     let failed =
         row(r#"{"model":"anthropic/claude-sonnet-4","served":"claude-opus-4","status":500}"#);
     let compact = row(r#"{"model":"a","served":"b","kind":"compact"}"#);
     let rows = [
         mismatched.clone(),
         same.clone(),
+        dated.clone(),
         failed.clone(),
         compact.clone(),
     ];
@@ -369,6 +371,8 @@ fn a_reply_naming_another_model_turns_the_status_shape_yellow() {
     let color = |row: &Row| Column::Status.color(row, &v, &[], &[]);
     assert_eq!(color(&mismatched), theme::YELLOW);
     assert_eq!(color(&same), theme::GREEN);
+    // A contained variant, such as a date suffix, is still the same model.
+    assert_eq!(color(&dated), theme::GREEN);
     // The warning outranks the failure red; the triangle changes too.
     assert_eq!(color(&failed), theme::YELLOW);
     assert_eq!(color(&compact), theme::YELLOW);
