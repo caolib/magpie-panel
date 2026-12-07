@@ -261,6 +261,10 @@ pub struct RouteTry {
     pub id: String,
     #[serde(default)]
     pub model: Option<String>,
+    /// The reasoning level this attempt was actually sent at, as the gateway
+    /// fitted it; absent when the request was sent without one.
+    #[serde(default)]
+    pub effort: Option<String>,
     #[serde(default)]
     pub start: Option<String>,
     #[serde(default)]
@@ -541,8 +545,6 @@ pub struct LiveRoute {
     /// `"compact"` on a request that is compacting its context.
     #[serde(default)]
     pub kind: Option<String>,
-    #[serde(default)]
-    pub effort: Option<String>,
     #[serde(default)]
     pub order: Vec<RouteCandidate>,
     #[serde(default)]

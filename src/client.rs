@@ -148,8 +148,9 @@ impl Client {
         Ok(page.active)
     }
 
-    /// Best-effort effort and attempt metadata from the same explicit loopback
-    /// gateway. Failure never discards concurrency rows or changes connection health.
+    /// Best-effort attempt metadata from the same explicit loopback gateway:
+    /// the level the current try was actually sent at, never the route's ask.
+    /// Failure never discards concurrency rows or changes connection health.
     pub fn enrich_live_metadata(
         &self,
         endpoint: &str,
@@ -306,9 +307,15 @@ fn load_live_metadata(
                 .as_deref()
                 .is_none_or(|effort| effort.trim().is_empty())
             {
+                // The route's own `effort` is what the client asked for; the
+                // gateway may send a different level (a routing group or the
+                // agent's configured effort). Only the last try's level is
+                // what is actually going upstream; leave it unknown until the
+                // first try starts.
                 request.effort = route
-                    .effort
-                    .as_deref()
+                    .tries
+                    .last()
+                    .and_then(|t| t.effort.as_deref())
                     .map(str::trim)
                     .filter(|effort| !effort.is_empty())
                     .map(str::to_string);
@@ -593,10 +600,10 @@ mod tests {
 
     fn live_trace() -> serde_json::Value {
         serde_json::json!({"routes":[{
-            "id":7,"time":"2026-10-20T09:00:00Z","session":"s","agent":"cli","model":"m","effort":" high ","kind":"compact",
+            "id":7,"time":"2026-10-20T09:00:00Z","session":"s","agent":"cli","model":"m","effort":" medium ","kind":"compact",
             "tries":[
-                {"model":"m","done":true,"status":429,"fail":"rate_limit","error":"try again"},
-                {"model":"m","done":false}
+                {"model":"m","done":true,"status":429,"fail":"rate_limit","error":"try again","effort":"low"},
+                {"model":"m","done":false,"effort":" high "}
             ]
         }]})
     }
@@ -917,13 +924,40 @@ mod tests {
             serde_json::json!("  "),
         ] {
             let mut page = live_trace();
-            page["routes"][0]["effort"] = effort;
+            page["routes"][0]["tries"][1]["effort"] = effort;
             let mut active = vec![live_request()];
             load_live_metadata("http://localhost:3425", &mut active, || {
                 Ok(serde_json::from_value(page).unwrap())
             });
             assert!(active[0].effort.is_none());
         }
+    }
+
+    #[test]
+    fn live_effort_shows_only_the_level_the_current_try_was_sent_at() {
+        // The route's `effort` is the client's ask; the gateway may send a
+        // different level. Only the last try's fitted level is known.
+        let mut page = live_trace();
+        page["routes"][0]["tries"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("effort");
+        let mut active = vec![live_request()];
+        load_live_metadata("http://localhost:3425", &mut active, || {
+            Ok(serde_json::from_value(page).unwrap())
+        });
+        assert!(
+            active[0].effort.is_none(),
+            "an earlier try's level is not the current one"
+        );
+
+        let mut page = live_trace();
+        page["routes"][0]["tries"] = serde_json::json!([]);
+        let mut active = vec![live_request()];
+        load_live_metadata("http://localhost:3425", &mut active, || {
+            Ok(serde_json::from_value(page).unwrap())
+        });
+        assert!(active[0].effort.is_none(), "no try has started yet");
     }
 
     #[test]
