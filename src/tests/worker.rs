@@ -348,3 +348,79 @@ fn target_changes_cancel_pending_and_inflight_detail_including_same_origin_edit(
     targets.clear();
     assert!(!queue.accepts(&current, &targets));
 }
+
+fn feed_row(id: &str, t: &str, out: i64) -> crate::model::UsageRecord {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "t": t, "agent": "claude", "model": "m1", "rid": "r1", "out": out
+    }))
+    .unwrap()
+}
+
+#[test]
+fn feed_upserts_by_row_and_drops_deleted_ids() {
+    let target = Target {
+        id: "a1".into(),
+        name: "local".into(),
+        endpoint: "http://127.0.0.1:3425".into(),
+        key: None,
+    };
+    // A ledger row carries no feed id; the same request from the feed must
+    // replace it rather than show twice.
+    let mut rows = vec![Row::from_record(
+        &serde_json::from_value(serde_json::json!({
+            "t": "2026-12-09T10:00:00Z", "agent": "claude", "model": "m1",
+            "rid": "r1", "out": 1
+        }))
+        .unwrap(),
+    )];
+    let page = FeedPage {
+        rows: vec![feed_row("f1", "2026-12-09T10:00:00Z", 9)],
+        deleted: Vec::new(),
+        next_cursor: Some("c".into()),
+    };
+    apply_feed(&mut rows, &page, &target, 100);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].completion_tokens, 9);
+    assert_eq!(rows[0].feed_id.as_deref(), Some("f1"));
+
+    let page = FeedPage {
+        rows: vec![feed_row("f2", "2026-12-09T10:05:00Z", 3)],
+        deleted: vec![crate::model::FeedGone { id: "f1".into() }],
+        next_cursor: Some("d".into()),
+    };
+    apply_feed(&mut rows, &page, &target, 100);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].feed_id.as_deref(), Some("f2"));
+
+    // Newest first, and bounded by the page size.
+    let page = FeedPage {
+        rows: vec![feed_row("f3", "2026-12-09T10:06:00Z", 1)],
+        deleted: Vec::new(),
+        next_cursor: None,
+    };
+    apply_feed(&mut rows, &page, &target, 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].feed_id.as_deref(), Some("f3"));
+}
+
+#[test]
+fn rolling_window_only_matches_last_durations() {
+    assert_eq!(rolling_window("last:1h"), Some(Duration::from_secs(3600)));
+    assert_eq!(rolling_window("last:90m"), Some(Duration::from_secs(5400)));
+    assert_eq!(rolling_window("today"), None);
+    assert_eq!(rolling_window("30d"), None);
+    assert_eq!(rolling_window("last:"), None);
+}
+
+#[test]
+fn an_idle_panel_drops_rows_that_left_the_window() {
+    let record = |json| Row::from_record(&serde_json::from_value(json).unwrap());
+    let mut rows = vec![
+        record(serde_json::json!({"t": "2000-01-01T00:00:00Z", "model": "old"})),
+        // No time to judge by: keep it rather than guess.
+        record(serde_json::json!({"model": "unknown"})),
+    ];
+    prune_expired(&mut rows, Some(Duration::from_secs(3600)));
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].started_at.is_none());
+}

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use tracing::warn;
 
 use crate::model::{
-    ActiveRequest, Attempt, Concurrency, DetailSource, ExecutionDetail, LiveTracePage,
+    ActiveRequest, Attempt, Concurrency, DetailSource, ExecutionDetail, FeedPage, LiveTracePage,
     RouteCandidate, Row, TracePage, UsagePage, UsageRecord, history_anchor,
 };
 
@@ -120,6 +120,26 @@ impl Client {
             "{}/v1/magpie/usage/requests?period={}&limit={}&offset=0",
             endpoint.trim_end_matches('/'),
             encode_query(period),
+            limit.clamp(1, 500)
+        );
+        self.get_json(&url, key)
+    }
+
+    /// The cursor feed: rows changed after `cursor`, no period filter.
+    /// `"now"` reads nothing and returns the cursor for what comes after this
+    /// moment; `"start"` reads the whole ledger. The incremental read costs a
+    /// fraction of a ledger page, which rebuilds the period every call.
+    pub fn feed(
+        &self,
+        endpoint: &str,
+        key: Option<&str>,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<FeedPage, ApiError> {
+        let url = format!(
+            "{}/v1/magpie/usage/requests?cursor={}&limit={}",
+            endpoint.trim_end_matches('/'),
+            encode_query(cursor),
             limit.clamp(1, 500)
         );
         self.get_json(&url, key)

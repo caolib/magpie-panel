@@ -4,7 +4,8 @@ use super::*;
 fn default_config_points_at_the_local_gateway() {
     let config = Config::default();
     assert_eq!(config.endpoint, DEFAULT_ENDPOINT);
-    assert_eq!(config.period, "30d");
+    assert_eq!(config.period, "last:1h");
+    assert_eq!(config.history_seconds, 15);
     assert_eq!(config.row_limit, DEFAULT_ROWS as i64);
     assert!(config.accounts.is_empty());
     assert_eq!(config.hidden_fields, DEFAULT_HIDDEN_FIELDS);

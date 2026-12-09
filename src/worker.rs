@@ -4,9 +4,13 @@
 //! values that the UI applies from its own timer, so painting never blocks on a
 //! socket and the panel stays responsive when a gateway is slow or unreachable.
 //!
-//! Each poll reads the usage log and concurrency feed. Local live requests
-//! missing effort can also read bounded trace metadata. Finished rows keep
-//! Magpie's semantics; the UI sorts the merged rows by its display settings.
+//! Each poll reads the finished rows and the concurrency feed. A ledger page
+//! makes the gateway rebuild a whole period, so only the first poll (and a
+//! manual refresh) reads one; later polls ask the cursor feed for the changes
+//! since the last read, which costs a fraction of a page. The live feed keeps
+//! polling fast. Local live requests missing effort can also read bounded
+//! trace metadata. Finished rows keep Magpie's semantics; the UI sorts the
+//! merged rows by its display settings.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use crate::client::Client;
 use crate::config::{Config, Stored};
-use crate::model::{DetailTicket, ExecutionDetail, Row};
+use crate::model::{DetailTicket, ExecutionDetail, FeedPage, Row};
 use tracing::warn;
 
 /// Upper bound on a usage query before the panel gives up on it.
@@ -211,6 +215,125 @@ struct ProviderAccounts {
     next_read: Option<Instant>,
 }
 
+/// The finished rows the panel holds for one connection, and the feed cursor
+/// to read new changes from.
+struct History {
+    rows: Vec<Row>,
+    fetched: Instant,
+    cursor: Option<String>,
+}
+
+/// Read the finished rows for one connection.
+///
+/// A page of `/usage/requests` makes the gateway rebuild the whole period, so
+/// it is only read on the first poll and on a manual refresh. Later reads ask
+/// the cursor feed for the changes since the last read, which costs a fraction
+/// of a page. The cursor is taken *before* the page, so a request that finishes
+/// meanwhile is not missed; both reads key a row the same way, so the overlap
+/// upserts onto one row instead of showing twice.
+fn read_finished(
+    client: &Client,
+    target: &Target,
+    config: &Config,
+    previous: Option<&History>,
+    force_page: bool,
+) -> Result<History, crate::client::ApiError> {
+    let limit = fetch_limit(config.row_limit);
+    let window = rolling_window(&config.period);
+    if !force_page
+        && let Some(previous) = previous
+        && let Some(cursor) = previous.cursor.as_deref()
+    {
+        match client.feed(&target.endpoint, target.key.as_deref(), cursor, limit) {
+            Ok(page) => {
+                let mut rows = previous.rows.clone();
+                apply_feed(&mut rows, &page, target, limit);
+                prune_expired(&mut rows, window);
+                return Ok(History {
+                    rows,
+                    fetched: Instant::now(),
+                    cursor: page.next_cursor.or_else(|| previous.cursor.clone()),
+                });
+            }
+            // A cursor can expire or be reset by magpie; fall back to one page
+            // and start a new cursor rather than leaving the panel stale.
+            Err(_) => {}
+        }
+    }
+    let cursor = client
+        .feed(&target.endpoint, target.key.as_deref(), "now", 1)
+        .ok()
+        .and_then(|page| page.next_cursor);
+    let page = client.usage(
+        &target.endpoint,
+        target.key.as_deref(),
+        &config.period,
+        limit,
+    )?;
+    let rows = page
+        .rows
+        .iter()
+        .map(Row::from_record)
+        .map(|row| row.with_account(&target.id, &target.name))
+        .collect();
+    Ok(History {
+        rows,
+        fetched: Instant::now(),
+        cursor,
+    })
+}
+
+/// The rolling window of a `last:1h`-style period, in seconds. Other periods
+/// (`today`, `7d`, `all`) leave the age alone: the server decides them and the
+/// next page refreshes the list.
+fn rolling_window(period: &str) -> Option<Duration> {
+    let rest = period.trim().strip_prefix("last:")?;
+    let cut = rest.find(|c: char| !c.is_ascii_digit())?;
+    let (number, unit) = rest.split_at(cut);
+    let number: u64 = number.parse().ok()?;
+    let seconds = match unit.trim() {
+        "s" => number,
+        "m" => number.checked_mul(60)?,
+        "h" => number.checked_mul(3600)?,
+        _ => return None,
+    };
+    Some(Duration::from_secs(seconds))
+}
+
+/// Drop rows that have fallen out of the rolling window. The feed only
+/// reports changes, so without this an idle panel would keep showing rows
+/// that were fresh when the page was read.
+fn prune_expired(rows: &mut Vec<Row>, window: Option<Duration>) {
+    let Some(window) = window else { return };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(i64::MAX);
+    let cutoff = now - window.as_secs() as i64;
+    // A row whose time cannot be read is kept rather than dropped by guess.
+    rows.retain(|row| {
+        let age = row.age_key();
+        age == i64::MIN || age >= cutoff
+    });
+}
+
+/// Apply a feed read: upsert rows by their display id, drop the ids magpie
+/// reports gone, then keep the newest page's worth.
+fn apply_feed(rows: &mut Vec<Row>, page: &FeedPage, target: &Target, limit: i64) {
+    for gone in &page.deleted {
+        rows.retain(|row| row.feed_id.as_deref() != Some(gone.id.as_str()));
+    }
+    for record in &page.rows {
+        let row = Row::from_record(record).with_account(&target.id, &target.name);
+        match rows.iter().position(|old| old.id == row.id) {
+            Some(index) => rows[index] = row,
+            None => rows.push(row),
+        }
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.age_key()));
+    rows.truncate(limit.max(1) as usize);
+}
+
 impl ProviderAccounts {
     fn refresh(
         &mut self,
@@ -360,6 +483,8 @@ fn run(
     let mut details = DetailQueue::default();
     let mut next_poll = Instant::now();
     let mut provider_accounts: HashMap<String, ProviderAccounts> = HashMap::new();
+    // The last usage page per connection, reused between history refreshes.
+    let mut history: HashMap<String, History> = HashMap::new();
     let mut inventory_revision = details.revision;
     // Last reported connection health, so `Update::Accounts` only goes out when
     // something actually changed.
@@ -404,70 +529,91 @@ fn run(
         }
 
         if force || Instant::now() >= next_poll {
-            force = false;
+            // A manual refresh or a settings change reloads the history too.
+            let refresh_all = std::mem::take(&mut force);
             let mut cycle = Cycle::default();
+            let history_interval = Duration::from_secs(config.history_seconds.max(1));
+            let now = Instant::now();
             // SetTargets advances the detail revision even for same-id endpoint
             // or credential edits; never carry another gateway's inventory over.
             if inventory_revision != details.revision {
                 provider_accounts.clear();
+                history.clear();
                 inventory_revision = details.revision;
             }
 
             for target in targets.iter() {
-                match client.usage(
-                    &target.endpoint,
-                    target.key.as_deref(),
-                    &config.period,
-                    fetch_limit(config.row_limit),
-                ) {
-                    Ok(page) => {
-                        let mut rows: Vec<Row> = page
-                            .rows
-                            .iter()
-                            .map(Row::from_record)
-                            .map(|row| row.with_account(&target.id, &target.name))
-                            .collect();
-                        // The live feed is best-effort: a restricted key is
-                        // refused it, and that is not a connection failure.
-                        match client.concurrency(&target.endpoint, target.key.as_deref()) {
-                            Ok(mut active) => {
-                                live_metadata.enrich_live_metadata(
-                                    &target.endpoint,
-                                    target.key.as_deref(),
-                                    &mut active,
-                                );
-                                rows.extend(
-                                    active
-                                        .iter()
-                                        .map(Row::from_active)
-                                        .map(|row| row.with_account(&target.id, &target.name)),
-                                );
-                            }
-                            Err(err) => {
-                                warn!("读取实时请求失败 ({}): {}", target.name, err.message());
-                            }
-                        }
-                        let inventory = provider_accounts.entry(target.id.clone()).or_default();
-                        inventory.refresh(Instant::now(), || {
-                            live_metadata.provider_accounts(&target.endpoint, target.key.as_deref())
+                // `/usage/requests` is the expensive call: the gateway rebuilds
+                // the window's totals on every request, in proportion to the
+                // window rather than the page limit. Reuse the last page between
+                // history refreshes and keep polling the live feed at the fast
+                // cadence.
+                let due = refresh_all
+                    || history
+                        .get(&target.id)
+                        .map_or(true, |held| {
+                            now.saturating_duration_since(held.fetched) >= history_interval
                         });
-                        inventory.annotate(&mut rows);
-                        cycle.rows.extend(rows);
-                        cycle.open.push(target.id.clone());
+                let mut rows: Vec<Row>;
+                if due {
+                    match read_finished(
+                        &client,
+                        target,
+                        &config,
+                        history.get(&target.id),
+                        refresh_all,
+                    ) {
+                        Ok(fresh) => {
+                            rows = fresh.rows.clone();
+                            history.insert(target.id.clone(), fresh);
+                        }
+                        Err(err) => {
+                            warn!(
+                                "轮询 Magpie 请求失败 (连接 {}): {}",
+                                target.name,
+                                err.message()
+                            );
+                            cycle.broken.push(AccountIssue {
+                                id: target.id.clone(),
+                                name: target.name.clone(),
+                                message: err.message(),
+                            });
+                            continue;
+                        }
+                    }
+                } else {
+                    rows = history
+                        .get(&target.id)
+                        .map(|held| held.rows.clone())
+                        .unwrap_or_default();
+                }
+                // The live feed is best-effort: a restricted key is refused
+                // it, and that is not a connection failure.
+                match client.concurrency(&target.endpoint, target.key.as_deref()) {
+                    Ok(mut active) => {
+                        live_metadata.enrich_live_metadata(
+                            &target.endpoint,
+                            target.key.as_deref(),
+                            &mut active,
+                        );
+                        rows.extend(
+                            active
+                                .iter()
+                                .map(Row::from_active)
+                                .map(|row| row.with_account(&target.id, &target.name)),
+                        );
                     }
                     Err(err) => {
-                        warn!(
-                            "轮询 Magpie 请求失败 (连接 {}): {}",
-                            target.name,
-                            err.message()
-                        );
-                        cycle.broken.push(AccountIssue {
-                            id: target.id.clone(),
-                            name: target.name.clone(),
-                            message: err.message(),
-                        });
+                        warn!("读取实时请求失败 ({}): {}", target.name, err.message());
                     }
                 }
+                let inventory = provider_accounts.entry(target.id.clone()).or_default();
+                inventory.refresh(Instant::now(), || {
+                    live_metadata.provider_accounts(&target.endpoint, target.key.as_deref())
+                });
+                inventory.annotate(&mut rows);
+                cycle.rows.extend(rows);
+                cycle.open.push(target.id.clone());
             }
 
             // Recomputed every cycle: a busy gateway is polled faster, and

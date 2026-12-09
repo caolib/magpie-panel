@@ -118,6 +118,26 @@ pub struct UsagePage {
     pub total: Option<i64>,
 }
 
+/// One read of the cursor feed (`?cursor=`): rows to upsert by id, ids to drop,
+/// and the cursor to read on from. Changes after the cursor only, so a poll
+/// does not rebuild a period's ledger.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FeedPage {
+    #[serde(default)]
+    pub rows: Vec<UsageRecord>,
+    #[serde(default)]
+    pub deleted: Vec<FeedGone>,
+    #[serde(default, rename = "next_cursor")]
+    pub next_cursor: Option<String>,
+}
+
+/// An id that is no row now: replaced by another row or taken out by a clear.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FeedGone {
+    #[serde(default)]
+    pub id: String,
+}
+
 /// Uncached input (`in`) above this on a Fable row turns its model name red.
 const FABLE_INPUT_ALERT: i64 = 4;
 
@@ -206,6 +226,9 @@ pub struct UsageRecord {
     /// Whether a price basis was found. `false` means `cost == 0` is unknown.
     #[serde(default)]
     pub priced: Option<bool>,
+    /// The cursor feed's own id for this row; absent on a ledger page.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 /// Recent in-memory routes. No request/response bodies are declared or fetched.
@@ -635,6 +658,9 @@ pub struct Row {
     /// A display key: Magpie has no universal request id, so it is built from
     /// the fields its own UI keeps a row under.
     pub id: String,
+    /// The cursor feed's id for this row, when it came from the feed. Lets a
+    /// `deleted` entry drop exactly this row.
+    pub feed_id: Option<String>,
     /// Which saved connection the row came from.
     pub account_id: String,
     pub account_name: String,
@@ -826,6 +852,7 @@ impl Row {
         );
         Row {
             id,
+            feed_id: record.id.clone(),
             account_id: String::new(),
             account_name: String::new(),
             started_at: record.t.clone(),
@@ -914,6 +941,7 @@ impl Row {
         };
         Row {
             id,
+            feed_id: None,
             account_id: String::new(),
             account_name: String::new(),
             started_at: active.started.clone(),

@@ -22,9 +22,14 @@ pub struct Config {
     pub poll_seconds: u64,
     /// Faster cadence used while at least one request is still in flight.
     pub active_poll_seconds: u64,
+    /// Cadence for the usage history page. The gateway rebuilds the window's
+    /// totals on every read, so this stays slower than the live feed.
+    pub history_seconds: u64,
     pub row_limit: i64,
     /// Usage window sent to `/v1/magpie/usage/requests`: `today`, `7d`, `30d`,
-    /// `all`, `last:24h`, or `YYYY-MM-DD..YYYY-MM-DD`.
+    /// `all`, a rolling `last:1h`/`last:24h`, or `YYYY-MM-DD..YYYY-MM-DD`.
+    /// The panel only shows the newest rows, so the default is a short rolling
+    /// window; it costs the gateway far less than a long history.
     pub period: String,
     /// Environment variable read for a gateway key instead of the stored blob.
     /// Empty disables it.
@@ -168,8 +173,9 @@ impl Default for Config {
             endpoint: DEFAULT_ENDPOINT.into(),
             poll_seconds: 5,
             active_poll_seconds: 1,
+            history_seconds: 15,
             row_limit: DEFAULT_ROWS as i64,
-            period: "30d".into(),
+            period: "last:1h".into(),
             gateway_key_env_var: "MAGPIE_GATEWAY_KEY".into(),
             font_size: 12.5,
             font_family: String::new(),
@@ -616,7 +622,13 @@ impl Config {
                         config.opacity = 100;
                     }
                     if config.period.trim().is_empty() {
-                        config.period = "30d".into();
+                        config.period = "last:1h".into();
+                    }
+                    // Older configs predate the slower history cadence; the
+                    // default in the struct is applied by serde, but a zero
+                    // written by hand would poll history every second.
+                    if config.history_seconds == 0 {
+                        config.history_seconds = 15;
                     }
                     // A config written before the stream field existed lacks
                     // it; put it where it belongs, right after the status dot,
