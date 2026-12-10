@@ -244,20 +244,17 @@ fn read_finished(
         && let Some(previous) = previous
         && let Some(cursor) = previous.cursor.as_deref()
     {
-        match client.feed(&target.endpoint, target.key.as_deref(), cursor, limit) {
-            Ok(page) => {
-                let mut rows = previous.rows.clone();
-                apply_feed(&mut rows, &page, target, limit);
-                prune_expired(&mut rows, window);
-                return Ok(History {
-                    rows,
-                    fetched: Instant::now(),
-                    cursor: page.next_cursor.or_else(|| previous.cursor.clone()),
-                });
-            }
-            // A cursor can expire or be reset by magpie; fall back to one page
-            // and start a new cursor rather than leaving the panel stale.
-            Err(_) => {}
+        // A cursor can expire or be reset by magpie; fall back to one page
+        // and start a new cursor rather than leaving the panel stale.
+        if let Ok(page) = client.feed(&target.endpoint, target.key.as_deref(), cursor, limit) {
+            let mut rows = previous.rows.clone();
+            apply_feed(&mut rows, &page, target, limit);
+            prune_expired(&mut rows, window);
+            return Ok(History {
+                rows,
+                fetched: Instant::now(),
+                cursor: page.next_cursor.or_else(|| previous.cursor.clone()),
+            });
         }
     }
     let cursor = client
@@ -549,11 +546,9 @@ fn run(
                 // history refreshes and keep polling the live feed at the fast
                 // cadence.
                 let due = refresh_all
-                    || history
-                        .get(&target.id)
-                        .map_or(true, |held| {
-                            now.saturating_duration_since(held.fetched) >= history_interval
-                        });
+                    || history.get(&target.id).is_none_or(|held| {
+                        now.saturating_duration_since(held.fetched) >= history_interval
+                    });
                 let mut rows: Vec<Row>;
                 if due {
                     match read_finished(
