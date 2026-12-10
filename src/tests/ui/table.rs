@@ -67,7 +67,8 @@ fn the_stream_column_follows_the_status_dot() {
     let cell = columns[1];
     assert_eq!(cell.text(&streamed, 0), "流");
     assert_eq!(cell.color(&streamed, &v, &[], &[]), theme::TEXT);
-    assert_eq!(cell.text(&plain, 0), "流");
+    // A successful row with no first-token timing certainly was not streamed.
+    assert_eq!(cell.text(&plain, 0), "非");
     assert_eq!(cell.color(&plain, &v, &[], &[]), theme::TEXT_DIM);
 
     // A failed row without a first-token timing may or may not have been

@@ -38,10 +38,13 @@ const CACHE_MAX_WIDTH: f32 = PROVIDER_MAX_WIDTH;
 /// The status cell is a dot, not a word.
 const STATUS_DOT: &str = "●";
 
-/// The stream cell is one character too: the model's colour when the reply
-/// was streamed, grey when it certainly was not, and blank when the record
-/// cannot tell (a failed or live row).
+/// The stream cell is one character too: 「流」when the reply was streamed,
+/// 「非」when a successful row carries no first-token timing (so it certainly
+/// was not), and blank when the record cannot tell (a failed or live row).
 const STREAM_MARK: &str = "流";
+
+/// Marks a successful reply that was certainly not streamed.
+const STREAM_PLAIN_MARK: &str = "非";
 
 /// Replaces the status dot when Magpie recorded the call as the agent
 /// compacting its context (`kind == "compact"`).
@@ -111,7 +114,14 @@ impl Column {
                 .into(),
             ),
             Column::Field(field) => match field {
-                DisplayField::Stream => row.stream.map(|_| STREAM_MARK.to_string()),
+                DisplayField::Stream => row.stream.map(|streamed| {
+                    if streamed {
+                        STREAM_MARK
+                    } else {
+                        STREAM_PLAIN_MARK
+                    }
+                    .to_string()
+                }),
                 DisplayField::Model => Some(row.display_model()),
                 DisplayField::UpstreamModel => row.served_model.clone(),
                 DisplayField::Protocol => protocol_text(row),
