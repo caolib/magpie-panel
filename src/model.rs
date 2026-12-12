@@ -141,6 +141,11 @@ pub struct FeedGone {
 /// Uncached input (`in`) above this on a Fable row turns its model name red.
 const FABLE_INPUT_ALERT: i64 = 4;
 
+/// A first token timed this close to the end of the call means the whole
+/// reply was let go in one burst, not streamed. Same minimum window Magpie
+/// itself needs before it will time a reply's speed.
+const STREAM_MIN_MS: i64 = 100;
+
 /// One line of `usage.jsonl`, as the HTTP API reports it.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct UsageRecord {
@@ -687,9 +692,10 @@ pub struct Row {
     /// Magpie's raw call kind; `"compact"` marks a context-compaction request.
     pub kind: Option<String>,
     /// Whether the reply was streamed: `Some(true)` when Magpie timed a first
-    /// token, `Some(false)` when a successful row carries no stream timing
-    /// (so it certainly was not streamed), `None` when a failed or live row
-    /// cannot tell.
+    /// token well before the call ended, `Some(false)` when a successful row
+    /// carries no stream timing or timed its first content at the very end
+    /// (a reply held back and let go in one burst), `None` when a failed or
+    /// live row cannot tell.
     pub stream: Option<bool>,
     /// Icon the model cell wears, from the model mappings. Captured before
     /// display aliases rewrite the name.
@@ -871,17 +877,7 @@ impl Row {
             model_mismatch,
             error_type_in_cache: false,
             kind: non_empty(record.kind.as_deref()),
-            stream: if record.ttft_ms.is_some_and(|ms| ms > 0)
-                || record.first_text_ms.is_some_and(|ms| ms > 0)
-            {
-                Some(true)
-            } else if failed {
-                // A streamed reply that failed before any content has no
-                // timing either, so the absence is not proof.
-                None
-            } else {
-                Some(false)
-            },
+            stream: stream_mark(record, failed),
             logo: None,
             provider_logo: None,
             agent_logo: None,
@@ -1114,6 +1110,25 @@ impl Row {
             .as_deref()
             .and_then(crate::time::parse_unix)
             .unwrap_or(i64::MIN)
+    }
+}
+
+/// Whether a finished call's reply was streamed by what Magpie timed. A
+/// first content timed at the very end is a reply the vendor (or a relay)
+/// held back and let go in one burst: the client saw no incremental output.
+/// A failed reply that timed nothing may still have streamed, so it stays
+/// unknown.
+fn stream_mark(record: &UsageRecord, failed: bool) -> Option<bool> {
+    let first = record
+        .ttft_ms
+        .filter(|ms| *ms > 0)
+        .or_else(|| record.first_text_ms.filter(|ms| *ms > 0));
+    match first {
+        Some(first) => Some(record.ms.is_none_or(|ms| ms - first >= STREAM_MIN_MS)),
+        // A streamed reply that failed before any content has no timing
+        // either, so the absence is not proof.
+        None if failed => None,
+        None => Some(false),
     }
 }
 

@@ -76,6 +76,24 @@ fn maps_every_wire_field_the_table_renders() {
 }
 
 #[test]
+fn a_reply_fired_at_its_end_is_not_streamed() {
+    // Magpie timed a first token, but only at the call's end: the vendor held
+    // the whole reply and let it go in one burst (recent neon rows).
+    let burst = record(r#"{"model":"gemini-4-neon","ms":41700,"ttft_ms":41700}"#);
+    assert_eq!(Row::from_record(&burst).stream, Some(false));
+    let just_under = record(r#"{"model":"a","ms":1099,"ttft_ms":1000}"#);
+    assert_eq!(Row::from_record(&just_under).stream, Some(false));
+    // A hundred milliseconds of pacing is Magpie's own minimum window.
+    let minimum = record(r#"{"model":"a","ms":1100,"ttft_ms":1000}"#);
+    assert_eq!(Row::from_record(&minimum).stream, Some(true));
+    let paced = record(r#"{"model":"a","ms":5000,"ttft_ms":1000}"#);
+    assert_eq!(Row::from_record(&paced).stream, Some(true));
+    // Without a duration the window cannot be judged, so the timing stands.
+    let no_duration = record(r#"{"model":"a","ttft_ms":1000}"#);
+    assert_eq!(Row::from_record(&no_duration).stream, Some(true));
+}
+
+#[test]
 fn the_provider_cell_carries_the_key_name_after_a_dash() {
     let both = Row::from_record(&record(
         r#"{"providerName":"Anthropic","providerKeyName":"k"}"#,
