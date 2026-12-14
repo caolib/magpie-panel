@@ -39,6 +39,9 @@ const COPY_W: f32 = 52.0;
 pub const MAX_W: f32 = 1080.0;
 const HEADERS: [&str; 5] = ["状态码", "供应商", "模型", "类型", "错误日志"];
 
+/// Shown in the log column when a failed attempt carries no reason at all.
+const MISSING_REASON: &str = "记录未提供错误原因";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Copy,
@@ -183,7 +186,7 @@ impl Entry {
             log: match reason {
                 Some(error) => error.to_string(),
                 // Without a type the missing reason has to be stated here.
-                None if kinds.is_empty() && failed => "记录未提供错误原因".into(),
+                None if kinds.is_empty() && failed => MISSING_REASON.into(),
                 None => fmt::BLANK.into(),
             },
             color: if failed {
@@ -283,23 +286,11 @@ impl Doc {
             .iter()
             .map(|a| Entry::from_attempt(a, config, &multi_account_providers))
             .collect();
-        // Show the selected ledger row immediately, or retain a reason the trace
-        // did not contain. Do not repeat a final summary already in the attempts.
-        let missing_reason = [raw.error.as_deref(), raw.error_type.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter(|e| !e.trim().is_empty())
-            .any(|reason| {
-                !detail.attempts.iter().any(|a| {
-                    [
-                        a.error.as_deref(),
-                        a.error_type.as_deref(),
-                        a.fail.as_deref(),
-                    ]
-                    .contains(&Some(reason))
-                })
-            });
-        let selected_recorded = detail.attempts.iter().any(|a| {
+        // The trace already lists the selected attempt. Merging its ledger-only
+        // labels keeps them without appending a duplicate row at the bottom,
+        // where a failure the trace then recovered from reads like the final
+        // result. Only an attempt the trace lacks becomes a summary row.
+        let selected_recorded = detail.attempts.iter().position(|a| {
             a.status_code == raw.status_code
                 && (a.model == raw.model || a.model.is_empty())
                 && raw
@@ -315,8 +306,29 @@ impl Doc {
                     .as_deref()
                     .is_none_or(|key| a.provider_key.as_deref().is_none_or(|k| k == key))
         });
-        if rows.is_empty() || missing_reason || !selected_recorded {
-            rows.push(Entry::from_row(raw, config, &multi_account_providers));
+        match selected_recorded {
+            Some(index) => {
+                let entry = &mut rows[index];
+                if entry.kind.is_empty()
+                    && let Some(kind) = raw
+                        .error_type
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|kind| !kind.is_empty())
+                {
+                    entry.kind = kind.to_string();
+                }
+                if let Some(reason) = raw
+                    .error
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|reason| !reason.is_empty())
+                    && (entry.log.is_empty() || entry.log == MISSING_REASON)
+                {
+                    entry.log = reason.to_string();
+                }
+            }
+            None => rows.push(Entry::from_row(raw, config, &multi_account_providers)),
         }
         if let Some(error) = detail
             .route_error

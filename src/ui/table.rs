@@ -267,10 +267,12 @@ fn has_retry(row: &Row) -> bool {
 }
 
 fn retry_text(row: &Row) -> Option<String> {
-    if row.handed_on {
-        return Some("换".into());
+    // Merged request rows carry the whole attempt count; an unmerged
+    // handed-on attempt only knows it was not the final result.
+    if row.tries > 1 {
+        return Some(format!("{}×", row.tries - 1));
     }
-    (row.tries > 1).then(|| format!("{}×", row.tries - 1))
+    row.handed_on.then(|| "换".into())
 }
 
 /// ` 50 tps`. Right-padded to three digits so the column stays aligned as

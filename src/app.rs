@@ -159,7 +159,7 @@ impl App {
         for update in updates {
             match update {
                 Update::Snapshot { rows } => {
-                    self.raw_rows = rows;
+                    self.raw_rows = merge_attempts(rows);
                     self.rebuild();
                     self.status = self.status_line();
                 }
@@ -377,8 +377,43 @@ impl App {
     }
 }
 
+/// Magpie's ledger keeps one row per attempt: the failed attempts it handed
+/// on carry `handed_on` and no final result, and the last attempt carries the
+/// request totals plus `tries`. Fold them into one row per route so the table
+/// shows the request, coloured by its final result; the final attempt supplies
+/// the fields, earlier attempts only raise the attempt count. Live rows are
+/// left alone, and an attempt group whose final row is not in the fetched page
+/// keeps its newest failure. The route id is only unique per connection.
+fn merge_attempts(rows: Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    let mut routes: std::collections::HashMap<(String, i64), (usize, i64)> =
+        std::collections::HashMap::new();
+    for row in rows {
+        let route = row.route_id.filter(|id| *id > 0).filter(|_| !row.live);
+        let Some(route) = route else {
+            out.push(row);
+            continue;
+        };
+        let key = (row.account_id.clone(), route);
+        let Some((index, seen)) = routes.get_mut(&key) else {
+            routes.insert(key, (out.len(), 1));
+            out.push(row);
+            continue;
+        };
+        *seen += 1;
+        let base = &mut out[*index];
+        if !row.handed_on && base.handed_on {
+            *base = row;
+        }
+        base.tries = base.tries.max(*seen);
+    }
+    out
+}
+
 /// Input is newest first. First-encounter group ranks retain that priority;
 /// only finished-row slots move, so live rows keep their original positions.
+/// Within a group, rows are further clustered by status (completed/failed),
+/// and those blocks are ranked by first encounter just like the groups.
 fn auto_group_rows(rows: &mut [Row]) {
     let slots: Vec<_> = rows
         .iter()
@@ -387,6 +422,9 @@ fn auto_group_rows(rows: &mut [Row]) {
         .collect();
     let order = {
         let mut groups = std::collections::HashMap::new();
+        let mut statuses = std::collections::HashMap::new();
+        let mut status_counts: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
         let mut order: Vec<_> = slots
             .iter()
             .enumerate()
@@ -400,16 +438,21 @@ fn auto_group_rows(rows: &mut [Row]) {
                     row.provider.as_deref(),
                     row.session.as_deref(),
                 );
-                let rank = *groups.entry(key).or_insert(next);
-                (source, rank)
+                let group = *groups.entry(key).or_insert(next);
+                let next_status = status_counts.entry(group).or_insert(0);
+                let status = *statuses.entry((group, row.status)).or_insert(*next_status);
+                if status == *next_status {
+                    *next_status += 1;
+                }
+                (source, group, status)
             })
             .collect();
-        order.sort_by_key(|(_, rank)| *rank);
+        order.sort_by_key(|(_, group, status)| (*group, *status));
         order
     };
     // Invert source order into destinations, then apply the permutation in place.
     let mut destinations = vec![0; slots.len()];
-    for (destination, (source, _)) in order.into_iter().enumerate() {
+    for (destination, (source, _, _)) in order.into_iter().enumerate() {
         destinations[source] = destination;
     }
     for source in 0..slots.len() {

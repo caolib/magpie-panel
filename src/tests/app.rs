@@ -459,6 +459,110 @@ fn grouping_never_moves_or_groups_live_rows_with_either_live_first_setting() {
 }
 
 #[test]
+fn attempts_of_one_request_merge_into_the_final_row() {
+    let mut app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:06Z","agent":"first","model":"m","route_id":7,"status":429,"err":"rate","handed_on":true}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","agent":"final","model":"m","route_id":7,"status":200,"tries":2}"#,
+            "a1",
+        ),
+    ]);
+    app.config.auto_group = false;
+    assert_eq!(app.raw_rows.len(), 1);
+    assert_eq!(app.rows.len(), 1);
+    assert_eq!(app.rows[0].status, Status::Completed);
+    assert_eq!(app.rows[0].tries, 2);
+    assert_eq!(app.rows[0].agent.as_deref(), Some("final"));
+    assert_eq!(
+        app.rows[0].started_at.as_deref(),
+        Some("2026-10-20T09:00:04Z")
+    );
+    assert!(!app.rows[0].handed_on);
+}
+
+#[test]
+fn a_merged_failure_keeps_the_final_error_and_attempt_count() {
+    let app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:06Z","model":"m","route_id":7,"status":429,"err":"rate","handed_on":true}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","model":"m","route_id":7,"status":502,"err":"final","tries":2}"#,
+            "a1",
+        ),
+    ]);
+    assert_eq!(app.rows.len(), 1);
+    assert_eq!(app.rows[0].status, Status::Failed);
+    assert_eq!(app.rows[0].status_code, Some(502));
+    assert_eq!(app.rows[0].error.as_deref(), Some("final"));
+    assert_eq!(app.rows[0].tries, 2);
+}
+
+#[test]
+fn attempts_merge_per_connection_and_leave_live_and_untracked_rows_alone() {
+    let app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:06Z","model":"m","route_id":7,"status":429,"handed_on":true}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:05Z","model":"m","route_id":7,"status":429,"handed_on":true}"#,
+            "a2",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","model":"m","route_id":7,"status":200,"tries":2}"#,
+            "a1",
+        ),
+        row(r#"{"t":"2026-10-20T09:00:03Z","model":"n"}"#, "a1"),
+        live_row(
+            r#"{"route":7,"started":"2026-10-20T09:00:02Z","model":"m"}"#,
+            "a1",
+        ),
+    ]);
+    assert_eq!(app.raw_rows.len(), 4);
+    let merged = app
+        .raw_rows
+        .iter()
+        .find(|r| !r.live && r.account_id == "a1" && r.model == "m")
+        .unwrap();
+    assert_eq!(merged.status, Status::Completed);
+    assert_eq!(merged.tries, 2);
+    // The other connection had no final row, so its single attempt stays.
+    let other = app
+        .raw_rows
+        .iter()
+        .find(|r| !r.live && r.account_id == "a2")
+        .unwrap();
+    assert!(other.handed_on);
+    assert_eq!(other.tries, 1);
+    assert!(app.raw_rows.iter().any(|r| r.live && r.route_id == Some(7)));
+    assert!(app.raw_rows.iter().any(|r| !r.live && r.model == "n"));
+}
+
+#[test]
+fn unfinished_attempt_groups_keep_the_newest_failure_and_their_count() {
+    let app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:06Z","model":"m","route_id":7,"status":429,"err":"newest","handed_on":true}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","model":"m","route_id":7,"status":502,"err":"older","handed_on":true}"#,
+            "a1",
+        ),
+    ]);
+    assert_eq!(app.rows.len(), 1);
+    assert_eq!(app.rows[0].status, Status::Failed);
+    assert_eq!(app.rows[0].status_code, Some(429));
+    assert_eq!(app.rows[0].error.as_deref(), Some("newest"));
+    assert_eq!(app.rows[0].tries, 2);
+}
+
+#[test]
 fn auto_group_splits_identical_models_by_session() {
     let mut app = app_with(vec![
         row(
@@ -490,6 +594,65 @@ fn auto_group_splits_identical_models_by_session() {
         ["s2", "s2", "s1", "s1"]
     );
     assert!(app.rows.iter().all(|row| row.session_shared));
+}
+
+#[test]
+fn auto_group_clusters_completed_and_failed_rows_within_each_group() {
+    let mut app = app_with(vec![
+        row(
+            r#"{"t":"2026-10-20T09:00:06Z","model":"m","agent":"m-ok-new"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:05Z","model":"n","agent":"n-fail-new","status":502}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:04Z","model":"m","agent":"m-fail","status":500}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:03Z","model":"n","agent":"n-ok"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:02Z","model":"m","agent":"m-ok-old"}"#,
+            "a1",
+        ),
+        row(
+            r#"{"t":"2026-10-20T09:00:01Z","model":"n","agent":"n-fail-old","status":429}"#,
+            "a1",
+        ),
+    ]);
+    app.config.auto_group = true;
+    app.rebuild();
+    // Status blocks are contiguous and ranked by first encounter: `m` leads
+    // with its newest status (completed), `n` with its newest (failed).
+    assert_eq!(
+        app.rows
+            .iter()
+            .map(|row| row.agent.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "m-ok-new",
+            "m-ok-old",
+            "m-fail",
+            "n-fail-new",
+            "n-fail-old",
+            "n-ok",
+        ]
+    );
+    assert_eq!(
+        app.rows.iter().map(|row| row.status).collect::<Vec<_>>(),
+        [
+            Status::Completed,
+            Status::Completed,
+            Status::Failed,
+            Status::Failed,
+            Status::Failed,
+            Status::Completed,
+        ]
+    );
 }
 
 #[test]

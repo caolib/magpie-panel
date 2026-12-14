@@ -561,6 +561,11 @@ fn retry_cells_distinguish_a_retry_from_a_handover() {
         Column::Field(DisplayField::Retry).text(&row(r#"{"handed_on":true}"#), 0),
         "换"
     );
+    // A merged request row reports the previous attempts instead.
+    assert_eq!(
+        Column::Field(DisplayField::Retry).text(&row(r#"{"handed_on":true,"tries":3}"#), 0),
+        "2×"
+    );
     assert_eq!(Column::Field(DisplayField::Retry).text(&row("{}"), 0), "");
 }
 

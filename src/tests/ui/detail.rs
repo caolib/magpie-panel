@@ -87,6 +87,29 @@ fn recovered_success_keeps_each_failure_and_final_result_in_order() {
 }
 
 #[test]
+fn a_handed_on_attempt_is_not_repeated_after_the_recovered_result() {
+    let raw = row(
+        r#"{"status":429,"err_type":"bad_response_status_code","err":"RPS limit exceeded","model":"vendor/model","providerName":"AG","providerKeyName":"main","handed_on":true,"route_id":77}"#,
+    );
+    let route: Route = serde_json::from_str(
+        r#"{"id":77,"done":true,"order":[{"id":"a","provider":"ag","name":"AG","kind":"provider"}],"tries":[{"id":"a","model":"vendor/model","done":true,"status":429,"fail":"rate","error":"RPS limit exceeded"},{"id":"a","model":"vendor/model","done":true,"status":200}]}"#,
+    )
+    .unwrap();
+    let config = Config {
+        account_providers: vec!["ag".into()],
+        ..Default::default()
+    };
+    let doc = Doc::with_detail(&raw, &ExecutionDetail::from_route(&route, &raw), &config);
+    assert_eq!(
+        doc.rows.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+        ["429", "200"]
+    );
+    assert_eq!(doc.rows[0].kind, "rate");
+    assert_eq!(doc.rows[0].log, "RPS limit exceeded");
+    assert_eq!(doc.rows[1].color, theme::GREEN);
+}
+
+#[test]
 fn trace_and_history_show_each_attempts_account_without_aliasing_it() {
     let raw = row(
         r#"{"providerName":"Provider","providerAccount":"Provider-b","model":"m","status":200,"tries":2}"#,

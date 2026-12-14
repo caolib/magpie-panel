@@ -75,7 +75,8 @@ pub struct Config {
     pub field_order: Vec<DisplayField>,
     /// Put live requests before finished ones, keeping newest first in each group.
     pub live_first: bool,
-    /// Group displayed finished rows by model, effort and provider, leaving live slots unchanged.
+    /// Group displayed finished rows by model, effort, provider and session,
+    /// then by status within each group, leaving live slots unchanged.
     #[serde(alias = "groupByModel")]
     pub auto_group: bool,
     /// Paint a Fable row's model name red when its uncached input (`in`) is

@@ -55,7 +55,7 @@ cargo fmt -- --check
 
 ## 数据流与 Magpie 语义
 
-- `model.rs` 把 usage/concurrency 响应转成 `Row`，表格、筛选和详情共用。`app.rs` 保留原始行，在 `rebuild()` 里统一应用显示名缩写、状态筛选、关键词搜索和 `rowLimit`；筛选与搜索纯本地。worker 每次拉 100–500 条供本地过滤。
+- `model.rs` 把 usage/concurrency 响应转成 `Row`，表格、筛选和详情共用。`app.rs` 保留原始行，在 `rebuild()` 里统一应用显示名缩写、状态筛选、关键词搜索和 `rowLimit`；筛选与搜索纯本地。worker 每次拉 100–500 条供本地过滤。`apply_updates` 收到快照后先按（连接, `route_id`）合并同一次请求的多次尝试：`handed_on` 的中间失败不再单独成行，最终行决定状态与着色，`tries` 汇总尝试总数（重试列显示之前的尝试次数）；live 行与无 `route_id` 的行不合并，没有最终行的组保留最新一次失败。
 - 显示名缩写只影响展示；详情匹配用原始字段构成的 `DetailIdentity`，不要用映射后的名字。
 - `client.rs` 轮询 `/v1/magpie/usage/requests` 与 `/v1/magpie/concurrency`。详情在显式回环地址优先查 `/v1/magpie/trace`；不可用时用 `usage/requests?period=all&route=...` 补查历史摘要（最多 4 页 × 500 条），并明确提示可能不完整。
 - 详情只显示状态码、供应商、模型、类型、错误日志五列，按尝试顺序保留失败与最终结果；不读取请求/响应正文，不探测独立控制台端口。主表格错误列只显示状态码，长日志只在详情换行。
