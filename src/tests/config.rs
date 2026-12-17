@@ -872,7 +872,7 @@ fn an_environment_override_is_trimmed_and_optional() {
 fn logical_window_sizes_scale_with_the_monitor() {
     let (min_w, min_h) = min_window_size(2.0);
     assert_eq!(min_w, 444);
-    assert_eq!(min_h, 160);
+    assert_eq!(min_h, 104);
 }
 
 #[test]
