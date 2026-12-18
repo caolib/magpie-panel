@@ -146,9 +146,7 @@ fn sync_scale(hwnd: HWND) {
     // Whole rows only: derive the height from the row count so no partial
     // card is left over, and keep the panel inside this monitor's work area.
     let work = work_area_for(hwnd);
-    let rows = State::with(list_rows).unwrap_or(12);
-    let fitted = ui::layout::height_for_rows(rows, scale).min(work.3 - work.1);
-    if fitted > 0 {
+    if let Some(fitted) = fitted_list_height(scale, work.3 - work.1) {
         height = fitted;
     }
     let placed = config::clamp_to_virtual_screen(
@@ -207,6 +205,44 @@ fn list_rows(s: &mut State) -> usize {
         s.empty_manual,
         s.app.is_login(),
     )
+}
+
+/// What the end of a hand move or resize means for the list. While the ledger
+/// is empty the window is only a display placeholder, so dragging it must not
+/// overwrite the configured row count the panel returns to once data arrives.
+#[derive(Debug, PartialEq, Eq)]
+enum HandResize {
+    /// Pure move: keep the row count and the current height.
+    Moved,
+    /// Resize during an empty spell: pause auto-shrink at the dragged height.
+    EmptyPause,
+    /// Resize with rows on screen (or on the sign-in form): adopt the visible
+    /// row count.
+    AdoptRows,
+}
+
+fn hand_resize(empty: bool, login: bool, height_before: i32, height_after: i32) -> HandResize {
+    if !empty || login {
+        return HandResize::AdoptRows;
+    }
+    if (height_after - height_before).abs() <= 1 {
+        HandResize::Moved
+    } else {
+        HandResize::EmptyPause
+    }
+}
+
+/// Height the list window should settle at on a scale change. `None` while the
+/// user is holding a hand-dragged height during an empty spell, so a monitor
+/// move keeps that pause instead of snapping to the configured row count.
+fn fitted_list_height(scale: f32, work_h: i32) -> Option<i32> {
+    State::with(|s| {
+        if s.empty_manual && s.app.raw_rows().is_empty() && !s.app.is_login() {
+            return None;
+        }
+        Some(ui::layout::height_for_rows(list_rows(s), scale).min(work_h))
+    })
+    .flatten()
 }
 
 /// Rows that fit in the window at its current size.
@@ -1099,7 +1135,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_EXITSIZEMOVE => {
-            let scale = window_scale(hwnd);
             let mut before = RECT::default();
             unsafe {
                 let _ = GetWindowRect(hwnd, &mut before);
@@ -1119,35 +1154,40 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             unsafe {
                 let _ = GetWindowRect(hwnd, &mut after);
             }
-            let auto_empty = State::with(|s| {
-                s.app.raw_rows().is_empty() && !s.empty_manual && !s.app.is_login()
-            })
-            .unwrap_or(false);
-            let moved_only = auto_empty && {
-                // A pure move of the collapsed empty list must not turn its
-                // one-row height into the configured row count.
-                let collapsed = ui::layout::height_for_rows(1, scale);
-                let same = |h: i32| (h - collapsed).abs() <= 1;
-                same(before.bottom - before.top) && same(after.bottom - after.top)
-            };
-            if moved_only {
-                clamp_scroll(hwnd);
-                actions.push(Action::Save);
-            } else {
-                // A manual resize changes how many rows fit; remember it and refetch
-                // exactly that many so the list fills the window without overflow.
-                let rows = current_visible_rows(hwnd);
-                clamp_scroll(hwnd);
-                State::with(|s| {
-                    s.app.config.row_limit = rows as i64;
-                    if s.app.raw_rows().is_empty() {
-                        // A hand-chosen height during the empty spell holds until
-                        // data comes back.
-                        s.empty_manual = true;
-                    }
-                });
-                actions.push(Action::Save);
-                actions.push(Action::RefreshRowCount(rows));
+            let (empty, login) = State::with(|s| (s.app.raw_rows().is_empty(), s.app.is_login()))
+                .unwrap_or((false, true));
+            match hand_resize(
+                empty,
+                login,
+                before.bottom - before.top,
+                after.bottom - after.top,
+            ) {
+                HandResize::Moved => {
+                    clamp_scroll(hwnd);
+                    actions.push(Action::Save);
+                }
+                HandResize::EmptyPause => {
+                    // Dragging the empty list only pauses auto-shrink at the
+                    // chosen height for this empty spell; the configured row
+                    // count stays intact for when data comes back.
+                    clamp_scroll(hwnd);
+                    State::with(|s| s.empty_manual = true);
+                    actions.push(Action::Save);
+                }
+                HandResize::AdoptRows => {
+                    // A manual resize changes how many rows fit; remember it and refetch
+                    // exactly that many so the list fills the window without overflow.
+                    let rows = current_visible_rows(hwnd);
+                    clamp_scroll(hwnd);
+                    State::with(|s| {
+                        s.app.config.row_limit = rows as i64;
+                        if s.app.raw_rows().is_empty() {
+                            s.empty_manual = true;
+                        }
+                    });
+                    actions.push(Action::Save);
+                    actions.push(Action::RefreshRowCount(rows));
+                }
             }
         }
         WM_SIZING => {
@@ -1268,9 +1308,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             // Whole rows only: derive the height from the row count instead of
             // trusting the scaled pixel value, so no partial row is left over.
             let work = work_area_at(x, y);
-            let rows = State::with(list_rows).unwrap_or(12);
-            let fitted = ui::layout::height_for_rows(rows, scale).min(work.3 - work.1);
-            if fitted > 0 {
+            if let Some(fitted) = fitted_list_height(scale, work.3 - work.1) {
                 height = fitted;
             }
 
@@ -1761,11 +1799,10 @@ fn save_window_state(hwnd: HWND) {
                 bottom: original.y + original.height,
             };
         }
-        // An empty list's one-row height is only a display state; persist the
-        // configured list height instead of the collapsed one.
-        let empty_auto = s.app.raw_rows().is_empty()
-            && !s.empty_manual
-            && (s.settings_login.is_some() || !s.app.is_login());
+        // An empty list's collapsed or hand-dragged height is only a display
+        // state; persist the configured list height instead.
+        let empty_auto =
+            s.app.raw_rows().is_empty() && (s.settings_login.is_some() || !s.app.is_login());
         let height = if empty_auto {
             ui::layout::height_for_rows(s.app.config.row_limit.max(1) as usize, scale)
         } else {

@@ -12,6 +12,21 @@ fn an_empty_list_collapses_to_one_row_unless_a_height_was_chosen_by_hand() {
 }
 
 #[test]
+fn hand_moves_and_resizes_of_an_empty_list_never_adopt_its_height() {
+    // Pure move, even by a pixel of rounding: keep the height and row count.
+    assert_eq!(hand_resize(true, false, 67, 67), HandResize::Moved);
+    assert_eq!(hand_resize(true, false, 67, 68), HandResize::Moved);
+    // Dragging the empty list taller only pauses auto-shrink for this spell.
+    assert_eq!(hand_resize(true, false, 67, 200), HandResize::EmptyPause);
+    assert_eq!(hand_resize(true, false, 200, 67), HandResize::EmptyPause);
+    // With data on screen a hand resize still sets the visible row count.
+    assert_eq!(hand_resize(false, false, 602, 400), HandResize::AdoptRows);
+    assert_eq!(hand_resize(false, false, 602, 602), HandResize::AdoptRows);
+    // The sign-in form keeps its own temporary geometry.
+    assert_eq!(hand_resize(true, true, 500, 400), HandResize::AdoptRows);
+}
+
+#[test]
 fn window_level_menu_commands_select_all_three_modes() {
     for (id, level) in [
         (MENU_NORMAL, WindowLevel::Normal),
