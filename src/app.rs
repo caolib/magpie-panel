@@ -261,8 +261,8 @@ impl App {
                     && let Some(Some((account, key))) =
                         provider_labels.get(&(row.account_id.as_str(), identity))
                 {
-                    display.provider_account = account.map(str::to_string);
-                    display.provider_key = key.map(str::to_string);
+                    display.borrowed_account = account.map(str::to_string);
+                    display.borrowed_key = key.map(str::to_string);
                 }
                 // Only providers the user opted in may show an account id.
                 display.multi_account_providers = std::sync::Arc::new(

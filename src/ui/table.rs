@@ -129,7 +129,9 @@ impl Column {
                 DisplayField::Provider => row.provider_label(),
                 // Only reachable through an old config; the key now rides in
                 // the provider cell.
-                DisplayField::ProviderKey => text(row.provider_key.as_deref()),
+                DisplayField::ProviderKey => {
+                    text(row.borrowed_key.as_deref().or(row.provider_key.as_deref()))
+                }
                 DisplayField::Tokens => {
                     (row.total_tokens() > 0).then(|| fmt::tokens_compact(row.total_tokens()))
                 }

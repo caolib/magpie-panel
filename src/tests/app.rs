@@ -69,12 +69,16 @@ fn a_live_request_borrows_the_unique_label_of_finished_requests() {
         r#"{"id":7,"provider":"ag","model":"m","started":"2026-10-20T09:00:05Z"}"#,
         "a1",
     );
+    let identity = live.detail_identity();
     app.apply_updates(vec![Update::Snapshot {
         rows: vec![finished, live],
     }]);
     let live = app.rows.iter().find(|row| row.live).expect("live row");
     assert_eq!(live.provider.as_deref(), Some("AG"));
     assert_eq!(live.provider_label().as_deref(), Some("AG-clib"));
+    // Borrowed labels are display-only: the row must still match its raw row
+    // so clicking a failed live request opens its detail popup.
+    assert_eq!(live.detail_identity(), identity);
 }
 
 #[test]

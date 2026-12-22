@@ -714,6 +714,10 @@ pub struct Row {
     pub multi_account_providers: Arc<HashSet<String>>,
     pub provider_account: Option<String>,
     pub provider_key: Option<String>,
+    /// Account/key labels a live row borrowed from finished requests. Display
+    /// only, so borrowing never changes the raw `DetailIdentity`.
+    pub borrowed_account: Option<String>,
+    pub borrowed_key: Option<String>,
     /// Whether this supplier's account label (subscription account or the
     /// upstream key name) may show. `for_display` resolves it from the
     /// `accountProviders` whitelist; raw rows keep it on.
@@ -819,8 +823,9 @@ impl Row {
             .provider_identity()
             .is_some_and(|provider| self.multi_account_providers.contains(provider));
         let account = self
-            .provider_account
+            .borrowed_account
             .as_deref()
+            .or(self.provider_account.as_deref())
             .filter(|_| show_multi_account)
             .map(str::trim)
             .map(|account| match account.char_indices().nth(6) {
@@ -829,7 +834,11 @@ impl Row {
             });
         // The opt-in covers the key-name fallback too, so turning the account
         // label off leaves only the provider name.
-        let key = self.provider_key.as_deref().filter(|_| self.show_account);
+        let key = self
+            .borrowed_key
+            .as_deref()
+            .or(self.provider_key.as_deref())
+            .filter(|_| self.show_account);
         provider_label(self.provider.as_deref(), account, key)
     }
 
@@ -888,6 +897,8 @@ impl Row {
             multi_account_providers: Arc::default(),
             provider_account: non_empty(record.provider_account.as_deref()),
             provider_key: non_empty(record.provider_key_name.as_deref()),
+            borrowed_account: None,
+            borrowed_key: None,
             show_account: true,
             agent: non_empty(record.agent_name.as_deref())
                 .or_else(|| non_empty(record.agent.as_deref())),
@@ -963,6 +974,8 @@ impl Row {
             multi_account_providers: Arc::default(),
             provider_account: non_empty(active.trace_provider_account.as_deref()),
             provider_key: non_empty(active.trace_provider_key.as_deref()),
+            borrowed_account: None,
+            borrowed_key: None,
             show_account: true,
             agent: non_empty(active.agent.as_deref()),
             host: None,
