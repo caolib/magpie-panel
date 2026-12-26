@@ -12,11 +12,11 @@ fn an_empty_list_collapses_to_one_row_unless_a_height_was_chosen_by_hand() {
 }
 
 #[test]
-fn hand_moves_and_resizes_of_an_empty_list_never_adopt_its_height() {
+fn hand_moves_of_an_empty_list_never_adopt_its_height() {
     // Pure move, even by a pixel of rounding: keep the height and row count.
     assert_eq!(hand_resize(true, false, 67, 67), HandResize::Moved);
     assert_eq!(hand_resize(true, false, 67, 68), HandResize::Moved);
-    // Dragging the empty list taller only pauses auto-shrink for this spell.
+    // Dragging the empty list taller pauses auto-shrink for this spell.
     assert_eq!(hand_resize(true, false, 67, 200), HandResize::EmptyPause);
     assert_eq!(hand_resize(true, false, 200, 67), HandResize::EmptyPause);
     // With data on screen a hand resize still sets the visible row count.
@@ -24,6 +24,17 @@ fn hand_moves_and_resizes_of_an_empty_list_never_adopt_its_height() {
     assert_eq!(hand_resize(false, false, 602, 602), HandResize::AdoptRows);
     // The sign-in form keeps its own temporary geometry.
     assert_eq!(hand_resize(true, true, 500, 400), HandResize::AdoptRows);
+}
+
+#[test]
+fn empty_list_resizes_adopt_a_height_taller_than_the_placeholder() {
+    // A drag during an empty spell adopts the row count it chose, so data
+    // coming back restores that height rather than an older count.
+    assert_eq!(empty_resize_rows(25), Some(25));
+    assert_eq!(empty_resize_rows(2), Some(2));
+    // Staying on the placeholder row is edge jitter, not a chosen size.
+    assert_eq!(empty_resize_rows(1), None);
+    assert_eq!(empty_resize_rows(0), None);
 }
 
 #[test]

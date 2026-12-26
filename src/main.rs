@@ -208,13 +208,14 @@ fn list_rows(s: &mut State) -> usize {
 }
 
 /// What the end of a hand move or resize means for the list. While the ledger
-/// is empty the window is only a display placeholder, so dragging it must not
+/// is empty the window is only a display placeholder, so moving it must not
 /// overwrite the configured row count the panel returns to once data arrives.
 #[derive(Debug, PartialEq, Eq)]
 enum HandResize {
     /// Pure move: keep the row count and the current height.
     Moved,
-    /// Resize during an empty spell: pause auto-shrink at the dragged height.
+    /// Resize during an empty spell: pause auto-shrink at the dragged height
+    /// and adopt it as the row count when it is taller than the placeholder.
     EmptyPause,
     /// Resize with rows on screen (or on the sign-in form): adopt the visible
     /// row count.
@@ -230,6 +231,14 @@ fn hand_resize(empty: bool, login: bool, height_before: i32, height_after: i32) 
     } else {
         HandResize::EmptyPause
     }
+}
+
+/// Row count a drag during an empty spell chooses: anything taller than the
+/// one-row placeholder is a deliberate size the panel should return to when
+/// data comes back. Still fitting only the placeholder is edge jitter, so the
+/// configured count stays.
+fn empty_resize_rows(visible: usize) -> Option<usize> {
+    (visible > 1).then_some(visible)
 }
 
 /// Height the list window should settle at on a scale change. `None` while the
@@ -1167,11 +1176,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     actions.push(Action::Save);
                 }
                 HandResize::EmptyPause => {
-                    // Dragging the empty list only pauses auto-shrink at the
-                    // chosen height for this empty spell; the configured row
-                    // count stays intact for when data comes back.
+                    // Dragging the empty list taller only pauses auto-shrink
+                    // at the chosen height; a height taller than the
+                    // placeholder row is remembered as the row count so data
+                    // comes back at that size.
+                    let rows = current_visible_rows(hwnd);
                     clamp_scroll(hwnd);
                     State::with(|s| s.empty_manual = true);
+                    if let Some(rows) = empty_resize_rows(rows) {
+                        actions.push(Action::RefreshRowCount(rows));
+                    }
                     actions.push(Action::Save);
                 }
                 HandResize::AdoptRows => {
@@ -1180,13 +1194,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     let rows = current_visible_rows(hwnd);
                     clamp_scroll(hwnd);
                     State::with(|s| {
-                        s.app.config.row_limit = rows as i64;
                         if s.app.raw_rows().is_empty() {
                             s.empty_manual = true;
                         }
                     });
-                    actions.push(Action::Save);
                     actions.push(Action::RefreshRowCount(rows));
+                    actions.push(Action::Save);
                 }
             }
         }
